@@ -1,0 +1,8 @@
+{
+  "enabledPlugins": {
+    "impeccable@impeccable": true,
+    "hape-web@hape-skills": true,
+    "ponytail@ponytail": true,
+    "security-guidance@claude-plugins-official": true
+  }
+}
