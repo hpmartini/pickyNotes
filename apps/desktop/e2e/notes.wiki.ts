@@ -175,3 +175,64 @@ test("AC-2 overview in dark mode", async ({ page }) => {
   await expect(sidebar(page).getByRole("button", { name: /Neue Idee/ })).toHaveAttribute("aria-current", "true");
   await page.screenshot({ path: join(shots, "uebersicht-dark.png") });
 });
+
+const askDialog = (page: import("@playwright/test").Page) => page.getByRole("dialog", { name: "Ungespeicherte Änderungen" });
+const closeTab = (page: import("@playwright/test").Page, title: string) => page.locator(".tab", { hasText: title }).getByRole("button", { name: "Notiz schließen" });
+
+// AC-7: closing a note whose text is not in its file yet asks first (Abbrechen / Verwerfen / Speichern), via × and the shortcut.
+// A one-line note waits 1.2 s for its file name, so the close below reliably happens before the first write.
+test("AC-7 closing with unsaved changes asks: cancel keeps, discard drops, save writes", async ({ page }) => {
+  for (const f of mdFiles()) rmSync(join(dir, f));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Neue Notiz" }).click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("Verwerfen Probe", { delay: 5 });
+  await closeTab(page, "Verwerfen Probe").click();
+  await expect(askDialog(page)).toBeVisible();
+  await expect(askDialog(page)).toContainText("Verwerfen Probe");
+  mkdirSync(join(import.meta.dirname, "..", "e2e-artifacts", "ac7"), { recursive: true });
+  await page.screenshot({ path: join(import.meta.dirname, "..", "e2e-artifacts", "ac7", "nachfrage.png") });
+  await askDialog(page).getByRole("button", { name: "Abbrechen" }).click();
+  await expect(askDialog(page)).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Verwerfen Probe" })).toBeVisible();
+
+  await expect.poll(() => read("verwerfen-probe.md"), { timeout: 3000, intervals: [100] }).toBe("Verwerfen Probe"); // kept, so it is saved as usual
+
+  // Verwerfen on a note that never reached a file: tab gone, no file appears later
+  await page.getByRole("button", { name: "Neue Notiz" }).click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("Weg Probe", { delay: 5 });
+  await closeTab(page, "Weg Probe").click();
+  await askDialog(page).getByRole("button", { name: "Verwerfen" }).click();
+  await expect(page.getByRole("tab", { name: "Weg Probe" })).toHaveCount(0);
+  await page.waitForTimeout(2000);
+  expect(read("weg-probe.md")).toBeNull();
+
+  // shortcut (Cmd+W) asks too; Speichern writes the file, then closes
+  await page.getByRole("button", { name: "Neue Notiz" }).click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("Sichern Probe", { delay: 5 });
+  await page.keyboard.press("Meta+w");
+  await askDialog(page).getByRole("button", { name: "Speichern" }).click();
+  await expect(page.getByRole("tab", { name: "Sichern Probe" })).toHaveCount(0);
+  expect(read("sichern-probe.md")).toBe("Sichern Probe");
+});
+
+// AC-7 other half: a note whose file is up to date closes without a question.
+test("AC-7 closing without unsaved changes does not ask", async ({ page }) => {
+  at("unveraendert.md", "Unverändert\nnur gelesen", 1);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Neue Notiz" }).click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("Gespeichert Probe\nfertig", { delay: 5 });
+  await expect.poll(() => read("gespeichert-probe.md"), { timeout: 2000, intervals: [100] }).toBe("Gespeichert Probe\nfertig");
+  await page.keyboard.press("Meta+w");
+  await expect(page.getByRole("tab", { name: "Gespeichert Probe" })).toHaveCount(0);
+  await expect(askDialog(page)).toHaveCount(0);
+
+  await sidebar(page).getByRole("button", { name: /Unverändert/ }).click(); // opened from its file: nothing unsaved
+  await expect(page.locator(".cm-content")).toContainText("nur gelesen");
+  await closeTab(page, "Unverändert").click();
+  await expect(page.getByRole("tab", { name: "Unverändert" })).toHaveCount(0);
+  await expect(askDialog(page)).toHaveCount(0);
+});

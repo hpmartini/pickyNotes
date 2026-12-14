@@ -83,7 +83,7 @@ small { color: var(--muted); overflow-wrap: anywhere; }
 .queue li { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .queue .item-title { min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .queue .reason { display: block; }
-.queue .item-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+.queue .item-actions, .dialog > .item-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 .queue li button { padding: var(--space-1) var(--space-3); font-size: 13px; }
 .dialog button.link { justify-self: start; border: 0; background: none; color: var(--muted); text-decoration: underline; padding-left: 0; }
 .dialog header { display: flex; justify-content: space-between; align-items: center; }

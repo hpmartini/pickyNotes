@@ -12,6 +12,7 @@ import { SearchView } from "./SearchView";
 import { SettingsModal, URL_KEY } from "./SettingsModal";
 import { useWiki } from "./useWiki";
 import { NotesSidebar } from "./NotesSidebar";
+import { CloseNoteModal } from "./CloseNoteModal";
 
 async function client(): Promise<PickyClient> {
   const baseUrl = localStorage.getItem(URL_KEY);
@@ -75,7 +76,29 @@ export function App() {
 
   const [pendingOpen, setPendingOpen] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
-  const modalOpen = settingsOpen || pendingOpen;
+  /** Note waiting for "Speichern / Verwerfen / Abbrechen" before it closes. */
+  const [closing, setClosing] = useState<{ id: string; saving: boolean; error: string | null } | null>(null);
+  const modalOpen = settingsOpen || pendingOpen || closing !== null;
+  const wikiRef = useRef(wiki.wiki);
+  wikiRef.current = wiki.wiki;
+  /** Closes at once unless the note's text is not in its file yet; then asks first. Without a notes folder nothing is file-backed, so nothing asks. */
+  const requestClose = (id: string) => (wikiRef.current?.sync.dirty(id) ? setClosing({ id, saving: false, error: null }) : setNotes((s) => closeNote(s, id)));
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
+  const discardAndClose = (id: string) => {
+    wikiRef.current?.sync.forget(id);
+    setClosing(null);
+    setNotes((s) => closeNote(s, id));
+  };
+  const saveAndClose = async (id: string) => {
+    const sync = wikiRef.current?.sync;
+    if (!sync) return discardAndClose(id);
+    setClosing({ id, saving: true, error: null });
+    await sync.flush();
+    if (sync.dirty(id)) return setClosing({ id, saving: false, error: "Speichern fehlgeschlagen – die Notiz bleibt offen." });
+    setClosing(null);
+    setNotes((s) => closeNote(s, id));
+  };
   const openSettings = () => (setPendingOpen(false), setSettingsOpen(true));
   const drafts = useMemo(() => tauriDrafts(), []);
   const saver = useMemo(() => drafts && createDraftSaver(drafts), [drafts]);
@@ -153,15 +176,16 @@ export function App() {
       const jump = jumpIndex(acc, keys.jumpTab);
       const tabAction =
         acc === keys.newTab ? addNote
-        : acc === keys.closeTab ? (s: NotesState) => closeNote(s, s.active)
         : acc === keys.nextTab ? (s: NotesState) => stepNote(s, 1)
         : acc === keys.prevTab ? (s: NotesState) => stepNote(s, -1)
         : jump !== null ? (s: NotesState) => jumpNote(s, jump)
         : null;
       const copy = !!acc && acc === keys.copyNote;
-      if (!tabAction && !copy && (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey)) return;
-      if (modalOpenRef.current) return tabAction || copy || e.key.toLowerCase() === "n" ? e.preventDefault() : undefined; // modal: no background actions
+      const close = !!acc && acc === keys.closeTab;
+      if (!tabAction && !copy && !close && (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey)) return;
+      if (modalOpenRef.current) return tabAction || copy || close || e.key.toLowerCase() === "n" ? e.preventDefault() : undefined; // modal: no background actions
       if ((e.target as Element | null)?.closest?.("[data-shortcut-capture]")) return; // recording a hotkey, not using one
+      if (close) return (e.preventDefault(), requestCloseRef.current(notesRef.current.active));
       if (tabAction) return (e.preventDefault(), setNotes(tabAction));
       if (copy) return (e.preventDefault(), void copyActiveNote());
       if (e.key === ",") (e.preventDefault(), setSettingsOpen(true));
@@ -197,7 +221,7 @@ export function App() {
           {notes.notes.map((n) => (
             <div key={n.id} role="presentation" className="tab" data-active={n.id === notes.active}>
               <button role="tab" aria-selected={n.id === notes.active} onClick={() => setNotes((s) => ({ ...s, active: n.id }))}>{noteTitle(n.text)}</button>
-              <button className="close" aria-label="Notiz schließen" onClick={() => setNotes((s) => closeNote(s, n.id))}>×</button>
+              <button className="close" aria-label="Notiz schließen" onClick={() => requestClose(n.id)}>×</button>
             </div>
           ))}
         </div>
@@ -251,6 +275,16 @@ export function App() {
           <button className="close-panel" onClick={() => setSearchOpen(false)}>Suche schließen</button>
           <SearchView search={async (q) => (await (await client()).search(q)).hits} />
         </div>
+      )}
+      {closing && (
+        <CloseNoteModal
+          title={noteTitle(notes.notes.find((n) => n.id === closing.id)?.text ?? "")}
+          saving={closing.saving}
+          error={closing.error}
+          onCancel={() => closing.saving || setClosing(null)}
+          onDiscard={() => discardAndClose(closing.id)}
+          onSave={() => void saveAndClose(closing.id)}
+        />
       )}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} textWidth={textWidth} onTextWidth={(px) => (setTextWidth(px), saveTextWidth(px))} />}
     </main>
