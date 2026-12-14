@@ -1,5 +1,6 @@
 import { noteTitle } from "./notes";
 import { slugify } from "./wiki";
+import { newId } from "./id";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -58,7 +59,7 @@ function fold(line: string): string {
 }
 
 /** One VEVENT in floating local time (no TZID): the calendar app reads it in the time zone of this Mac. */
-export function buildIcs(t: Termin, description: string, now: Date, uid: string = crypto.randomUUID()): string {
+export function buildIcs(t: Termin, description: string, now: Date, uid: string = newId()): string {
   const [y, mo, d] = t.date.split("-").map(Number) as [number, number, number];
   const [h, mi] = t.start.split(":").map(Number) as [number, number];
   const local = (x: Date) => `${x.getFullYear()}${pad(x.getMonth() + 1)}${pad(x.getDate())}T${pad(x.getHours())}${pad(x.getMinutes())}00`;

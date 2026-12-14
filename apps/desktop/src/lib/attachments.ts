@@ -1,3 +1,5 @@
+import { newId } from "./id";
+
 /**
  * Local byte cache for inline attachments until the queued text capture is delivered.
  * Always an IndexedDB store; the queued capture re-reads at flush time so a retry doesn't lose the bytes.
@@ -24,7 +26,7 @@ function db(): Promise<IDBDatabase> {
 }
 
 export async function stashAttachment(file: { name: string; mime: string; bytes: Uint8Array; id?: string }): Promise<{ id: string; markdownTarget: string }> {
-  const id = file.id ?? crypto.randomUUID();
+  const id = file.id ?? newId();
   const d = await db();
   await new Promise<void>((resolve, reject) => {
     const tx = d.transaction(STORE, "readwrite");

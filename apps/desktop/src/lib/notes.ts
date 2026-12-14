@@ -1,3 +1,5 @@
+import { newId } from "./id";
+
 /** Open notes (one tab each). Persisted so drafts survive restarts. */
 export interface Note {
   id: string;
@@ -15,7 +17,7 @@ export interface NotesState {
 const KEY = "picky.notes";
 const LEGACY_DRAFT_KEY = "picky.draft"; // single draft before note tabs; migrated into the first note
 
-export const newNote = (text = ""): Note => ({ id: crypto.randomUUID(), text });
+export const newNote = (text = ""): Note => ({ id: newId(), text });
 
 /** First non-empty line, or "Neue Notiz". */
 export const noteTitle = (text: string): string => text.split("\n").find((l) => l.trim())?.trim().slice(0, 40) || "Neue Notiz";
