@@ -10,7 +10,13 @@ export const URL_KEY = "picky.url";
 const HOTKEY_LABELS: Record<keyof Hotkeys, string> = { dictation: "Diktat starten/stoppen", toggle: "App ein-/ausblenden", search: "Suche öffnen" };
 
 /** Modal dialog opened with Cmd/Ctrl+, : server connection, global hotkeys, Dock and menu-bar icon. */
-export function SettingsModal({ onClose, textWidth, onTextWidth }: { onClose: () => void; textWidth: number | null; onTextWidth: (px: number | null) => void }) {
+export function SettingsModal({ onClose, textWidth, onTextWidth, tabsVertical, onTabsVertical }: {
+  onClose: () => void;
+  textWidth: number | null;
+  onTextWidth: (px: number | null) => void;
+  tabsVertical: boolean;
+  onTabsVertical: (vertical: boolean) => void;
+}) {
   return (
     <Dialog title="Einstellungen" closeLabel="Einstellungen schließen" onClose={onClose}>
       <ServerForm />
@@ -19,6 +25,11 @@ export function SettingsModal({ onClose, textWidth, onTextWidth }: { onClose: ()
       <ShortcutSettings />
       <ColorSettings />
       <TextWidthSettings width={textWidth} onChange={onTextWidth} />
+      <fieldset>
+        <legend>Tabs</legend>
+        <label className="check"><input type="radio" name="tabs-orientation" checked={!tabsVertical} onChange={() => onTabsVertical(false)} /> Oben (waagrecht)</label>
+        <label className="check"><input type="radio" name="tabs-orientation" checked={tabsVertical} onChange={() => onTabsVertical(true)} /> Links (senkrecht)</label>
+      </fieldset>
       <ShellSettings />
     </Dialog>
   );

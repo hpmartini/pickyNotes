@@ -25,7 +25,6 @@ section { display: flex; flex-direction: column; gap: var(--space-3); }
 
 /* slim top bar: window drag region (the window has no title bar) with the note tabs and the icon buttons */
 .topbar { display: flex; align-items: center; gap: var(--space-1); flex: none; padding-top: var(--space-2); border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
-.topbar [role="tablist"] { display: flex; gap: var(--space-1); min-width: 0; overflow-x: auto; }
 .topbar .spacer { flex: 1; align-self: stretch; min-width: var(--space-4); }
 .tab { display: flex; align-items: center; flex: none; border-bottom: 2px solid transparent; border-radius: var(--radius) var(--radius) 0 0; transition: background var(--ease); }
 .tab:hover { background: var(--surface); }
@@ -35,6 +34,24 @@ section { display: flex; flex-direction: column; gap: var(--space-3); }
 .tab[data-active="true"] button[role="tab"] { color: var(--accent); font-weight: 600; }
 .tab button:hover { color: var(--fg); }
 .tab .close { padding: 2px 6px; }
+/* Note tabs (TabStrip.tsx): the native scrollbar is hidden, an own track sits below the tabs (top bar) or right of them (column). */
+.tabstrip { display: flex; min-width: 0; }
+.tabstrip [role="tablist"] { display: flex; gap: var(--space-1); min-width: 0; min-height: 0; scrollbar-width: none; }
+.tabstrip [role="tablist"]::-webkit-scrollbar { display: none; }
+.tabstrip[data-orientation="horizontal"] { flex-direction: column; gap: 3px; }
+.tabstrip[data-orientation="horizontal"] [role="tablist"] { overflow-x: auto; }
+.tab-track { position: relative; flex: none; border-radius: 3px; background: color-mix(in srgb, var(--line) 55%, transparent); cursor: pointer; touch-action: none; }
+.tab-thumb { position: absolute; border-radius: inherit; background: var(--muted); opacity: 0.6; transition: opacity var(--ease); }
+.tab-track:hover .tab-thumb { opacity: 1; }
+.tabstrip[data-orientation="horizontal"] .tab-track { height: 5px; margin-bottom: 2px; }
+.tabstrip[data-orientation="horizontal"] .tab-thumb { top: 0; bottom: 0; width: max(var(--min-thumb), calc(var(--ratio) * 100%)); left: calc((100% - max(var(--min-thumb), calc(var(--ratio) * 100%))) * var(--progress)); }
+.tabstrip[data-orientation="vertical"] { flex: none; width: 184px; gap: var(--space-1); padding-right: var(--space-2); border-right: 1px solid var(--line); }
+.tabstrip[data-orientation="vertical"] [role="tablist"] { flex: 1; flex-direction: column; gap: 2px; overflow-y: auto; }
+.tabstrip[data-orientation="vertical"] .tab-track { width: 5px; }
+.tabstrip[data-orientation="vertical"] .tab-thumb { left: 0; right: 0; height: max(var(--min-thumb), calc(var(--ratio) * 100%)); top: calc((100% - max(var(--min-thumb), calc(var(--ratio) * 100%))) * var(--progress)); }
+.tabstrip[data-orientation="vertical"] .tab { border-bottom: 0; border-radius: var(--radius); }
+.tabstrip[data-orientation="vertical"] .tab button[role="tab"] { flex: 1; min-width: 0; max-width: none; text-align: left; }
+@media (max-width: 560px) { .tabstrip[data-orientation="vertical"] { width: 132px; } }
 button.icon { border: 0; background: none; padding: var(--space-1) var(--space-2); font-size: 16px; line-height: 1; }
 /* Ausstehend: a calm accent pill in the top bar, only rendered while something waits */
 button.badge { flex: none; min-width: 22px; padding: 1px var(--space-2); border-color: transparent; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; line-height: 1.6; }

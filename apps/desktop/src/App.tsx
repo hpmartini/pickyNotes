@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CaptureView } from "./CaptureView";
 import { activeNote, addNote, closeNote, jumpNote, loadNotes, newNote, noteTitle, saveNotes, setNoteText, stepNote, type NotesState } from "./lib/notes";
 import { CaptureQueue } from "./lib/queue";
-import { jumpIndex, keydownToAccelerator, loadHotkeys, loadShortcuts, loadTextWidth, saveTextWidth } from "./lib/settings";
+import { jumpIndex, keydownToAccelerator, loadHotkeys, loadShortcuts, loadTabsVertical, loadTextWidth, saveTabsVertical, saveTextWidth } from "./lib/settings";
+import { TabStrip } from "./TabStrip";
 import { applyHotkeys, inTauri, openIcs, revealOutbox, screenshot, setCornerRadius, tauriDrafts, tauriOutbox, token, vaultPost, vaultToken, vaultWrite } from "./lib/tauri";
 import { getAttachment } from "./lib/attachments";
 import { loadVaultConfig, retryQueued, sendNote, vaultStatusLine, type VaultDeps, type VaultSync } from "./lib/vault";
@@ -70,6 +71,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [textWidth, setTextWidth] = useState(loadTextWidth);
+  const [tabsVertical, setTabsVertical] = useState(loadTabsVertical);
   const [hotkey, setHotkey] = useState<{ toggle: boolean } | null>(null);
   const queue = useMemo(() => new CaptureQueue("pickynotes-queue", tauriOutbox()), []);
   const send = async (i: Parameters<PickyClient["capture"]>[0]) => (await client()).capture(i);
@@ -209,22 +211,26 @@ export function App() {
     };
   }, [queue]);
 
+  const tabStrip = (
+    <TabStrip
+      notes={notes.notes}
+      active={notes.active}
+      vertical={tabsVertical}
+      onSelect={(id) => setNotes((s) => ({ ...s, active: id }))}
+      onClose={requestClose}
+      inert={tabsVertical ? modalOpen : undefined}
+    />
+  );
+
   return (
-    <main data-focused={focused} style={{ "--pn-text-width": textWidth === null ? "none" : `${textWidth}px` } as React.CSSProperties}>
+    <main data-focused={focused} data-tabs={tabsVertical ? "vertical" : "horizontal"} style={{ "--pn-text-width": textWidth === null ? "none" : `${textWidth}px` } as React.CSSProperties}>
       <header className="topbar" data-tauri-drag-region inert={modalOpen}>
         {wiki.status !== "off" && (
           <button className="icon" aria-label="Notizübersicht" aria-expanded={overviewOpen} title="Notizübersicht ein-/ausblenden" onClick={toggleOverview}>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M6 2.5v11" /></svg>
           </button>
         )}
-        <div role="tablist" aria-label="Notizen" data-tauri-drag-region>
-          {notes.notes.map((n) => (
-            <div key={n.id} role="presentation" className="tab" data-active={n.id === notes.active}>
-              <button role="tab" aria-selected={n.id === notes.active} onClick={() => setNotes((s) => ({ ...s, active: n.id }))}>{noteTitle(n.text)}</button>
-              <button className="close" aria-label="Notiz schließen" onClick={() => requestClose(n.id)}>×</button>
-            </div>
-          ))}
-        </div>
+        {!tabsVertical && tabStrip}
         <button className="icon" aria-label="Neue Notiz" title="Neue Notiz (Cmd+T / Cmd+N)" onClick={() => setNotes(addNote)}>+</button>
         <span className="spacer" data-tauri-drag-region />
         {copied && <span role="status" className="toast">{copied === "ok" ? "Als Markdown kopiert" : "Kopieren fehlgeschlagen"}</span>}
@@ -249,6 +255,7 @@ export function App() {
           inert={modalOpen}
         />
       )}
+      {tabsVertical && tabStrip}
       <CaptureView
         queue={queue}
         send={send}
@@ -286,7 +293,7 @@ export function App() {
           onSave={() => void saveAndClose(closing.id)}
         />
       )}
-      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} textWidth={textWidth} onTextWidth={(px) => (setTextWidth(px), saveTextWidth(px))} />}
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} textWidth={textWidth} onTextWidth={(px) => (setTextWidth(px), saveTextWidth(px))} tabsVertical={tabsVertical} onTabsVertical={(v) => (setTabsVertical(v), saveTabsVertical(v))} />}
     </main>
   );
 }

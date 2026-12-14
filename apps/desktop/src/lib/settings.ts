@@ -76,6 +76,24 @@ export function jumpIndex(acc: string | null, jumpTab: string): number | null {
 const HOTKEYS_KEY = "picky.hotkeys";
 const SHELL_KEY = "picky.shell";
 const WIDTH_KEY = "picky.textWidth";
+const TABS_KEY = "picky.tabs";
+
+/** Tabs across the top (default) or as a column left of the editor. */
+export function loadTabsVertical(): boolean {
+  try {
+    return localStorage.getItem(TABS_KEY) === "vertical";
+  } catch {
+    return false;
+  }
+}
+
+export function saveTabsVertical(vertical: boolean): void {
+  try {
+    localStorage.setItem(TABS_KEY, vertical ? "vertical" : "horizontal");
+  } catch {
+    /* storage unavailable: applies for this session only */
+  }
+}
 
 export const TEXT_WIDTH = { min: 400, max: 2000, step: 20, initial: 800 };
 
