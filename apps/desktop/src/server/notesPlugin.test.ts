@@ -1,10 +1,10 @@
-import { createServer, type Server } from "node:http";
+import { createServer, request, type Server } from "node:http";
 import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { notesDir } from "./notesFs";
-import { MAX_BODY, notesMiddleware } from "./notesPlugin";
+import { knownHost, MAX_BODY, notesMiddleware } from "./notesPlugin";
 
 let vault: string;
 let server: Server;
@@ -32,6 +32,28 @@ describe("notes dev endpoint", () => {
     const res = await fetch(`${base}?base=a`, { method: "POST", body: "x", headers: { origin: "http://evil.example" } });
     expect(res.status).toBe(403);
     await expect(readdir(notesDir(vault))).rejects.toThrow();
+  });
+
+  it("rejects a forged Host (DNS rebinding) and writes nothing", async () => {
+    const url = new URL(`${base}?base=a`);
+    const status = await new Promise<number | undefined>((res, rej) => {
+      const req = request({ host: "127.0.0.1", port: url.port, path: url.pathname + url.search, method: "POST", headers: { host: `evil.example:${url.port}` } }, (r) => {
+        r.resume();
+        res(r.statusCode);
+      });
+      req.on("error", rej);
+      req.end("x");
+    });
+    expect(status).toBe(403);
+    await expect(readdir(notesDir(vault))).rejects.toThrow();
+  });
+
+  it("knows IP literals, localhost and configured hosts only", () => {
+    for (const h of ["127.0.0.1:1", "[::1]:1", "100.107.167.100:1480", "localhost:1", "a.localhost"]) expect(knownHost(h), h).toBe(true);
+    for (const h of ["evil.example", "localhost.evil.example", "", undefined]) expect(knownHost(h), String(h)).toBe(false);
+    expect(knownHost("mac.tail.ts.net:1480", ["mac.tail.ts.net"])).toBe(true);
+    expect(knownHost("x.tail.ts.net", [".tail.ts.net"])).toBe(true);
+    expect(knownHost("evil.example", true)).toBe(true);
   });
 
   it("rejects a body over the limit with 413", async () => {

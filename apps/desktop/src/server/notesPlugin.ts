@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isIP } from "node:net";
 import type { Connect, Plugin } from "vite";
 import { createNote, listNotes, notesDir, readNote, validName, writeNote } from "./notesFs";
 
@@ -34,6 +35,27 @@ function foreignOrigin(req: IncomingMessage): boolean {
   }
 }
 
+/** Extra host names the server answers to (Vite's `server.host` / `allowedHosts`); `true` = any. */
+export type AllowedHosts = readonly string[] | true;
+
+/**
+ * DNS rebinding guard, same rule as Vite's own host check (which runs after plugin middlewares and so does not cover
+ * this endpoint): an IP literal, `localhost` or a host the server was configured for — never an arbitrary name.
+ */
+export function knownHost(header: string | undefined, allowed: AllowedHosts = []): boolean {
+  if (allowed === true) return true;
+  if (!header) return false;
+  let name: string;
+  try {
+    name = new URL(`http://${header}`).hostname;
+  } catch {
+    return false;
+  }
+  if (name.startsWith("[") && name.endsWith("]")) name = name.slice(1, -1);
+  if (isIP(name) || name === "localhost" || name.endsWith(".localhost")) return true;
+  return allowed.some((h) => (h.startsWith(".") ? name === h.slice(1) || name.endsWith(h) : name === h));
+}
+
 function send(res: ServerResponse, status: number, data: string, type = "text/plain; charset=utf-8") {
   res.statusCode = status;
   res.setHeader("content-type", type);
@@ -42,12 +64,13 @@ function send(res: ServerResponse, status: number, data: string, type = "text/pl
 }
 
 /** `GET /` list, `POST /?base=` create, `GET|PUT /<name>` read/replace — nothing else, and only inside `<vault>/wiki/Notizen`. */
-export function notesMiddleware(vaultRoot: string): Connect.NextHandleFunction {
+export function notesMiddleware(vaultRoot: string, allowed: AllowedHosts = []): Connect.NextHandleFunction {
   const dir = notesDir(vaultRoot);
   return (req, res, next) => {
     const url = new URL(req.url ?? "/", "http://x");
     if (url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) return next();
     const rest = url.pathname.slice(PREFIX.length + 1);
+    if (!knownHost(req.headers.host, allowed)) return send(res, 403, "Unbekannter Host");
     if (foreignOrigin(req)) return send(res, 403, "Fremder Ursprung");
     void (async () => {
       try {
@@ -73,10 +96,17 @@ export function notesPlugin(vaultRoot: string | undefined): Plugin {
     name: "picky-notes",
     config: () => ({ define: { __PICKY_NOTES_HTTP__: JSON.stringify(!!vaultRoot) } }),
     configureServer(server) {
-      if (vaultRoot) server.middlewares.use(notesMiddleware(vaultRoot));
+      const { host, allowedHosts } = server.config.server;
+      if (vaultRoot) server.middlewares.use(notesMiddleware(vaultRoot, hostsOf(host, allowedHosts)));
     },
     configurePreviewServer(server) {
-      if (vaultRoot) server.middlewares.use(notesMiddleware(vaultRoot));
+      const { host, allowedHosts } = server.config.preview;
+      if (vaultRoot) server.middlewares.use(notesMiddleware(vaultRoot, hostsOf(host, allowedHosts)));
     },
   };
+}
+
+function hostsOf(host: string | boolean | undefined, allowedHosts: string[] | true | undefined): AllowedHosts {
+  if (allowedHosts === true) return true;
+  return [...(typeof host === "string" ? [host] : []), ...(allowedHosts ?? [])];
 }
