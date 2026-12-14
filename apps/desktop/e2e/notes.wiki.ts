@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TEST_VAULT } from "../playwright.wiki.config";
 
@@ -64,4 +64,105 @@ test("AC-1 a pause while typing the title does not freeze a partial file name", 
   await page.keyboard.type("senbrot\nmit Butter", { delay: 10 });
   await expect.poll(() => existsSync(join(dir, "pausenbrot.md")), { timeout: 2000, intervals: [100] }).toBe(true);
   expect(existsSync(join(dir, "pau.md"))).toBe(false);
+});
+
+const shots = join(import.meta.dirname, "..", "e2e-artifacts", "ac2");
+const sidebar = (page: import("@playwright/test").Page) => page.getByRole("complementary", { name: "Notizübersicht" });
+const at = (name: string, text: string, minutesAgo: number) => {
+  writeFileSync(join(dir, name), text);
+  const t = new Date(Date.now() - minutesAgo * 60_000);
+  utimesSync(join(dir, name), t, t);
+};
+
+// AC-2: the overview lists every file of wiki/Notizen/ (also ones created elsewhere), newest first; a click opens it.
+test("AC-2 overview lists outside files newest first, search narrows, click opens", async ({ page }) => {
+  for (const f of mdFiles()) rmSync(join(dir, f));
+  at("alt.md", "Alte Liste\n- Brot", 60 * 24 * 3);
+  at("neu.md", "Neue Idee\nZweite Zeile der Idee", 5);
+  await page.goto("/");
+  const list = sidebar(page).locator(".note-item .note-title");
+  await expect(list.first()).toHaveText("Neue Idee");
+  await expect(sidebar(page).getByRole("button", { name: /Alte Liste/ })).toContainText("Brot");
+
+  // created outside PickyNotes while it runs: shows up without a reload (periodic refresh, ≤5 s)
+  at("extern.md", "Von außen\nangelegt im Finder", 0);
+  await expect(list.first()).toHaveText("Von außen", { timeout: 7000 });
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: join(shots, "uebersicht.png") });
+
+  await sidebar(page).getByRole("button", { name: /Von außen/ }).click();
+  await expect(page.locator(".cm-content")).toContainText("angelegt im Finder");
+  await expect(sidebar(page).getByRole("button", { name: /Von außen/ })).toHaveAttribute("aria-current", "true");
+  await expect(page.getByRole("tab", { name: "Von außen" })).toHaveAttribute("aria-selected", "true");
+
+  const search = sidebar(page).getByRole("searchbox", { name: "Notizen durchsuchen" });
+  await search.fill("brot");
+  await expect(list).toHaveText(["Alte Liste"]);
+  await page.screenshot({ path: join(shots, "suche.png") });
+  await search.fill("gibtsnicht");
+  await expect(sidebar(page)).toContainText("Keine Treffer für „gibtsnicht“");
+
+  // collapsible, and the choice survives a reload
+  await page.getByRole("button", { name: "Notizübersicht" }).click();
+  await expect(sidebar(page)).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Notizübersicht" })).toHaveAttribute("aria-expanded", "false");
+  await expect(sidebar(page)).toHaveCount(0);
+});
+
+// AC-1 second run: a fresh app (no cached tabs) finds the file from the first run and shows the same content.
+test("AC-1 second run with a fresh profile opens the same file with the same content", async ({ browser }) => {
+  at("zweiter-lauf.md", "Zweiter Lauf\nInhalt bleibt gleich", 1);
+  const before = readFileSync(join(dir, "zweiter-lauf.md"));
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  await page.goto("/");
+  await sidebar(page).getByRole("button", { name: /Zweiter Lauf/ }).click();
+  await expect(page.locator(".cm-content")).toContainText("Inhalt bleibt gleich");
+  await page.waitForTimeout(1500);
+  expect(readFileSync(join(dir, "zweiter-lauf.md")).equals(before)).toBe(true); // opening does not rewrite the file
+  await ctx.close();
+});
+
+// Opening a file with CRLF line ends and a trailing newline must not rewrite it.
+test("AC-2 opening a CRLF file leaves its bytes untouched", async ({ page }) => {
+  at("crlf.md", "Windows Notiz\r\nzweite Zeile\r\n", 1);
+  const before = readFileSync(join(dir, "crlf.md"));
+  await page.goto("/");
+  await sidebar(page).getByRole("button", { name: /Windows Notiz/ }).click();
+  await expect(page.locator(".cm-content")).toContainText("zweite Zeile");
+  await page.waitForTimeout(1500);
+  expect(readFileSync(join(dir, "crlf.md")).equals(before)).toBe(true);
+});
+
+// AC-2/AC-8 states: loading while the folder answers late, an error with retry when it fails.
+test("AC-2 overview shows loading and error states with retry", async ({ page }) => {
+  let fail = true;
+  await page.route(/\/__picky\/notes$/, async (r) => {
+    await new Promise((f) => setTimeout(f, 600));
+    return fail ? r.fulfill({ status: 500, body: "Platte nicht lesbar" }) : r.continue();
+  });
+  await page.goto("/");
+  await expect(sidebar(page)).toContainText("Notizen werden geladen");
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: join(shots, "laden.png") });
+  await expect(sidebar(page).getByRole("alert")).toContainText("Platte nicht lesbar");
+  await page.screenshot({ path: join(shots, "fehler.png") });
+  fail = false;
+  await sidebar(page).getByRole("button", { name: "Erneut versuchen" }).click();
+  await expect(sidebar(page).locator(".note-item").first()).toBeVisible();
+  await expect(sidebar(page).getByRole("alert")).toHaveCount(0);
+});
+
+// Narrow window: the overview overlays the editor and closes after a pick.
+test("AC-2 narrow window shows the overview as an overlay that closes after a pick", async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 640 });
+  at("schmal.md", "Schmale Ansicht\nim kleinen Fenster", 0);
+  await page.goto("/");
+  await expect(sidebar(page).locator(".note-item").first()).toBeVisible();
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: join(shots, "schmal.png") });
+  await sidebar(page).getByRole("button", { name: /Schmale Ansicht/ }).click();
+  await expect(page.locator(".cm-content")).toContainText("im kleinen Fenster");
+  await expect(sidebar(page)).toHaveCount(0);
 });

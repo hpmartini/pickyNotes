@@ -19,7 +19,8 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple
 
 /* no max-width: the editor grows with the window */
 main { position: relative; display: flex; flex-direction: column; height: 100vh; padding: 0 var(--space-4) var(--space-4); gap: var(--space-3); border: 1px solid var(--line); border-radius: var(--window-radius); overflow: hidden; background: var(--bg); }
-main > section { flex: 1; min-height: 0; }
+main > .workspace { position: relative; flex: 1; min-height: 0; display: flex; gap: var(--space-3); }
+.workspace > section { flex: 1; min-width: 0; min-height: 0; }
 /* Focus indicator: accent frame plus a bar above the tabs while the window has the keyboard; dimmed content when it has not. */
 main > * { transition: opacity 0.15s ease; }
 main { transition: border-color 0.15s ease, box-shadow 0.15s ease; }
@@ -178,3 +179,21 @@ label.check input { width: auto; }
 .cm-pn-bare-marker .cm-atomic-list-marker { display: inline; width: auto; margin: 0; text-align: left; }
 .cm-pn-gap { box-sizing: content-box; padding-right: 0.3em; margin-right: 0; } /* 0.9em marker + 0.3em = Atomic's 1.2em alcove; content-box, or the padding would eat into the 0.9em and shift the bullet left of its siblings */
 .cm-line.cm-pn-lazy { padding-left: 0 !important; text-indent: 0 !important; } /* text directly under a list item (lazy continuation) is a plain line, not list content */
+
+/* Notes overview (wiki/Notizen): a column left of the editor, newest first, like the Apple Notes list. */
+.notes-sidebar { flex: none; width: 220px; display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; padding-right: var(--space-3); border-right: 1px solid var(--line); }
+.notes-sidebar input[type="search"] { flex: none; padding: 4px var(--space-2); }
+.notes-sidebar .hint { font-size: 13px; padding: var(--space-1) var(--space-2); }
+.notes-error { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); font-size: 13px; padding: 0 var(--space-2); }
+.notes-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.note-item { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; border-color: transparent; background: none; padding: var(--space-2); }
+.note-item:hover:not(:disabled) { border-color: transparent; }
+.note-item[aria-current="true"] { background: var(--accent-soft); }
+.note-title, .note-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-title { font-weight: 600; font-size: 14px; }
+.note-meta { font-size: 12px; color: var(--muted); }
+.note-meta time { color: var(--fg); margin-right: var(--space-2); }
+.note-item[aria-current="true"] .note-title { color: var(--accent); }
+@media (max-width: 560px) {
+  .notes-sidebar { position: absolute; inset: 0 auto 0 0; z-index: 15; width: min(260px, 85%); padding: var(--space-2) var(--space-3) var(--space-2) 0; background: var(--bg); box-shadow: 8px 0 16px -12px rgb(0 0 0 / 0.35); }
+}

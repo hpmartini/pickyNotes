@@ -20,11 +20,16 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
   const [wiki, setWiki] = useState<Wiki | null>(null);
   const [entries, setEntries] = useState<WikiEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** off: no notes folder in this build; error: the folder could not be listed (retry with `reopen`). */
+  const [status, setStatus] = useState<"off" | "loading" | "ready" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let alive = true;
+    setStatus("loading");
     void openNotesStore().then(async (opened) => {
-      if (!opened || !alive) return;
+      if (!alive) return;
+      if (!opened) return setStatus("off");
       const { store } = opened;
       setEntries(opened.entries);
       const sync = createWikiSync(store, {
@@ -56,9 +61,20 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
       setNotes(apply);
       sync.update(next.notes);
       setWiki({ store, sync });
+      setStatus("ready");
+    }, (e: unknown) => {
+      if (!alive) return;
+      setError(`Notizordner nicht lesbar: ${e instanceof Error ? e.message : String(e)}`);
+      setStatus("error");
     });
     return () => void (alive = false);
-  }, [notesRef, setNotes]);
+  }, [notesRef, setNotes, attempt]);
+
+  /** Tries to open the notes folder again after it failed. */
+  const reopen = useCallback(() => {
+    setError(null);
+    setAttempt((a) => a + 1);
+  }, []);
 
   const refresh = useCallback(() => {
     if (wiki) void wiki.store.list().then((l) => (setEntries(l), setError(null)), (e) => setError(`Notizordner nicht lesbar: ${e instanceof Error ? e.message : String(e)}`));
@@ -104,5 +120,5 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
     [wiki, notesRef, setNotes],
   );
 
-  return { wiki, entries, error, refresh, openFile };
+  return { wiki, entries, error, status, refresh, reopen, openFile };
 }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Note } from "./notes";
-import { createWikiSync, slugify, type NotesStore } from "./wiki";
+import { createWikiSync, entryDate, overview, slugify, type NotesStore, type WikiEntry } from "./wiki";
 
 describe("slugify", () => {
   it("builds the file slug from the first line", () => {
@@ -148,4 +148,30 @@ describe("wiki sync", () => {
     expect(calls).toEqual(["create eins.md", "write eins.md"]);
     expect(files.get("eins.md")).toBe("Eins zwei");
   });
+});
+
+describe("overview", () => {
+  const e = (name: string, mtime: number, head: string): WikiEntry => ({ name, mtime, head });
+  const list = [e("a.md", 1, "Alpha\nerste Zeile"), e("b.md", 3, "Beta\nMilch kaufen"), e("c.md", 2, "")];
+
+  it("sorts by last change, newest first", () => {
+    expect(overview(list, "").map((x) => x.name)).toEqual(["b.md", "c.md", "a.md"]);
+  });
+
+  it("filters by title, preview and file name, case-insensitive", () => {
+    expect(overview(list, "MILCH").map((x) => x.name)).toEqual(["b.md"]);
+    expect(overview(list, "alpha").map((x) => x.name)).toEqual(["a.md"]);
+    expect(overview(list, "c.md").map((x) => x.name)).toEqual(["c.md"]);
+    expect(overview(list, "  ")).toHaveLength(3);
+    expect(overview(list, "nichts")).toEqual([]);
+  });
+});
+
+describe("entryDate", () => {
+  // Apple Notes style: time today, "Gestern", weekday within the week, else the date.
+  const now = new Date(2026, 11, 14, 15, 30).getTime(); // Monday 14.12.2026
+  it("shows the time for today", () => expect(entryDate(new Date(2026, 11, 14, 9, 5).getTime(), now)).toBe("09:05"));
+  it("shows Gestern for yesterday", () => expect(entryDate(new Date(2026, 11, 13, 23, 0).getTime(), now)).toBe("Gestern"));
+  it("shows the weekday within the last week", () => expect(entryDate(new Date(2026, 11, 10, 12, 0).getTime(), now)).toBe("Donnerstag"));
+  it("shows the date for older changes", () => expect(entryDate(new Date(2026, 11, 7, 12, 0).getTime(), now)).toBe("07.12.26"));
 });

@@ -11,6 +11,7 @@ import { createDraftSaver, restoreDrafts } from "./lib/drafts";
 import { SearchView } from "./SearchView";
 import { SettingsModal, URL_KEY } from "./SettingsModal";
 import { useWiki } from "./useWiki";
+import { NotesSidebar } from "./NotesSidebar";
 
 async function client(): Promise<PickyClient> {
   const baseUrl = localStorage.getItem(URL_KEY);
@@ -25,6 +26,10 @@ const vaultSync: VaultSync = {
   auto: () => loadVaultConfig().auto,
   status: (id) => vaultStatusLine(id),
 };
+
+const OVERVIEW_KEY = "pickynotes-overview";
+/** Below this width the overview lies over the editor instead of next to it (see style.css). */
+const NARROW = "(max-width: 560px)";
 
 const configured = async () => !!localStorage.getItem(URL_KEY) && !!(await token.get());
 
@@ -57,6 +62,10 @@ export function App() {
     const t = window.setInterval(run, 60_000);
     return () => window.clearInterval(t);
   }, []);
+  // The notes overview is open by default; its state survives restarts.
+  const [overviewOpen, setOverviewOpen] = useState(() => localStorage.getItem(OVERVIEW_KEY) !== "0");
+  const toggleOverview = () => setOverviewOpen((o) => (localStorage.setItem(OVERVIEW_KEY, o ? "0" : "1"), !o));
+  const showOverview = wiki.status !== "off" && overviewOpen;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [textWidth, setTextWidth] = useState(loadTextWidth);
@@ -179,6 +188,11 @@ export function App() {
   return (
     <main data-focused={focused} style={{ "--pn-text-width": textWidth === null ? "none" : `${textWidth}px` } as React.CSSProperties}>
       <header className="topbar" data-tauri-drag-region inert={modalOpen}>
+        {wiki.status !== "off" && (
+          <button className="icon" aria-label="Notizübersicht" aria-expanded={overviewOpen} title="Notizübersicht ein-/ausblenden" onClick={toggleOverview}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M6 2.5v11" /></svg>
+          </button>
+        )}
         <div role="tablist" aria-label="Notizen" data-tauri-drag-region>
           {notes.notes.map((n) => (
             <div key={n.id} role="presentation" className="tab" data-active={n.id === notes.active}>
@@ -196,6 +210,21 @@ export function App() {
         <button className="icon" aria-label="Suche" onClick={() => setSearchOpen(true)}>⌕</button>
         <button className="icon" aria-label="Einstellungen" title="Einstellungen (Strg/Cmd+,)" onClick={openSettings}>⚙</button>
       </header>
+      <div className="workspace">
+      {showOverview && wiki.status !== "off" && (
+        <NotesSidebar
+          status={wiki.status}
+          entries={wiki.entries}
+          error={wiki.error}
+          activeFile={notes.notes.find((n) => n.id === notes.active)?.file}
+          onOpen={(name) => {
+            void wiki.openFile(name);
+            if (window.matchMedia(NARROW).matches) toggleOverview();
+          }}
+          onRetry={wiki.status === "error" ? wiki.reopen : wiki.refresh}
+          inert={modalOpen}
+        />
+      )}
       <CaptureView
         queue={queue}
         send={send}
@@ -216,6 +245,7 @@ export function App() {
         pendingOpen={pendingOpen}
         onClosePending={() => setPendingOpen(false)}
       />
+      </div>
       {searchOpen && (
         <div className="panel" inert={modalOpen}>
           <button className="close-panel" onClick={() => setSearchOpen(false)}>Suche schließen</button>

@@ -44,6 +44,25 @@ export const entryPreview = (e: WikiEntry): string =>
     ?.trim()
     .replace(/^([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?|^#+\s*/, "") ?? "";
 
+/** The overview list: newest change first, narrowed to entries whose title, preview line or file name contain the query. */
+export function overview(entries: WikiEntry[], query: string): WikiEntry[] {
+  const q = query.trim().toLowerCase();
+  const hit = (e: WikiEntry) => !q || [entryTitle(e), entryPreview(e), e.name].some((s) => s.toLowerCase().includes(q));
+  return entries.filter(hit).sort((a, b) => b.mtime - a.mtime);
+}
+const WEEKDAYS = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+const pad = (n: number) => String(n).padStart(2, "0");
+/** Change date like Apple Notes: the time today, "Gestern", the weekday within the last week, else dd.mm.yy. */
+export function entryDate(mtime: number, now = Date.now()): string {
+  const d = new Date(mtime);
+  const day = (t: number) => new Date(new Date(t).toDateString()).getTime();
+  const days = Math.round((day(now) - day(mtime)) / 86_400_000);
+  if (days <= 0) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (days === 1) return "Gestern";
+  if (days < 7) return WEEKDAYS[d.getDay()]!;
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${String(d.getFullYear()).slice(2)}`;
+}
+
 /**
  * Keeps every note's file equal to its text: debounced, one operation at a time, newest text wins.
  * A note gets its file on the first non-empty write and keeps that name when its title changes later.
@@ -173,15 +192,11 @@ const httpStore: NotesStore = {
 /**
  * The store for this build, with its first listing; undefined when there is no notes folder
  * (browser dev server without `PICKY_VAULT_DIR`, or an app that does not answer `notes_list` with a list).
+ * Throws when the folder exists but cannot be listed; the caller shows that and may retry.
  */
 export async function openNotesStore(): Promise<{ store: NotesStore; entries: WikiEntry[] } | undefined> {
   const store = inTauri() ? tauriStore : __PICKY_NOTES_HTTP__ ? httpStore : undefined;
   if (!store) return undefined;
-  try {
-    const entries = await store.list();
-    return Array.isArray(entries) ? { store, entries } : undefined;
-  } catch (e) {
-    console.warn("Notizordner nicht erreichbar:", e);
-    return undefined;
-  }
+  const entries = await store.list();
+  return Array.isArray(entries) ? { store, entries } : undefined;
 }
