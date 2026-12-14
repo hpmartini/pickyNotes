@@ -166,3 +166,12 @@ test("AC-2 narrow window shows the overview as an overlay that closes after a pi
   await expect(page.locator(".cm-content")).toContainText("im kleinen Fenster");
   await expect(sidebar(page)).toHaveCount(0);
 });
+
+// AC-6 check on the new surface: the overview in dark mode.
+test("AC-2 overview in dark mode", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  await sidebar(page).getByRole("button", { name: /Neue Idee/ }).click();
+  await expect(sidebar(page).getByRole("button", { name: /Neue Idee/ })).toHaveAttribute("aria-current", "true");
+  await page.screenshot({ path: join(shots, "uebersicht-dark.png") });
+});

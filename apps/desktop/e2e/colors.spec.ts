@@ -30,6 +30,8 @@ for (const scheme of ["light", "dark"] as const) {
     await expect.poll(() => token(page, "--accent")).toBe("#ff6600");
     expect(before).not.toBe("#ff6600");
     await page.screenshot({ path: `${SHOTS}/nachher-${scheme}-akzent.png` });
+    await dialog(page).getByRole("button", { name: "Farben auf Standard" }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${SHOTS}/einstellungen-farben-${scheme}.png` });
 
     await page.reload();
     await expect(page.getByRole("tab")).toBeVisible();
