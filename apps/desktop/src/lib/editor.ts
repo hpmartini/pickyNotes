@@ -988,6 +988,53 @@ const lazyContinuation = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+// Cmd+B / Cmd+I (Typora): wrap or unwrap the selection, else the word under the caret, else insert an empty pair. Prec.highest also beats the default keymap's Mod-i (selectParentSyntax).
+// Neither @atomic-editor/editor nor @codemirror/lang-markdown bind these keys; the App's capture-phase shortcuts use Command+T/W/C, Ctrl+Tab/digits, Mod+,/n/k only.
+/** Length of the run of "*" ending at `pos` (dir -1) or starting at it (dir 1). */
+function starRun(state: EditorState, pos: number, dir: -1 | 1): number {
+  let n = 0;
+  while (state.sliceDoc(dir < 0 ? pos - n - 1 : pos + n, dir < 0 ? pos - n : pos + n + 1) === "*") n++;
+  return n;
+}
+/** "*" is shared by italic (1 or 3 stars) and bold (2 or 3 stars), so presence is judged by the star run, not by string equality. */
+const hasMarker = (run: number, marker: string): boolean => (marker === "**" ? run >= 2 : run === 1 || run === 3);
+const toggleMarker = (marker: "**" | "*") => (view: EditorView): boolean => {
+  const { state } = view;
+  const sel = state.selection.main;
+  if (state.selection.ranges.length !== 1 || !inside(state, sel.head)) return false;
+  const m = marker.length;
+  const empty = sel.empty;
+  let { from, to } = sel;
+  if (empty) {
+    const line = state.doc.lineAt(from);
+    const isWord = (c: string) => /[\p{L}\p{N}_]/u.test(c);
+    while (from > line.from && isWord(state.sliceDoc(from - 1, from))) from--;
+    while (to < line.to && isWord(state.sliceDoc(to, to + 1))) to++;
+  }
+  const outside = Math.min(starRun(state, from, -1), starRun(state, to, 1));
+  if (empty && from === to) { // no word: "****" with the caret in the middle, or take an empty pair back out
+    if (hasMarker(outside, marker)) view.dispatch({ changes: { from: from - m, to: to + m }, selection: { anchor: from - m }, userEvent: "delete" });
+    else view.dispatch({ changes: { from, insert: marker + marker }, selection: { anchor: from + m }, userEvent: "input" });
+    return true;
+  }
+  const at = (a: number, h: number) => (empty ? { anchor: sel.head + (a - from) } : { anchor: a, head: h });
+  if (hasMarker(outside, marker)) { // markers sit just outside the range
+    view.dispatch({ changes: [{ from: from - m, to: from }, { from: to, to: to + m }], selection: at(from - m, to - m), userEvent: "delete" });
+    return true;
+  }
+  const inner = Math.min(starRun(state, from, 1), starRun(state, to, -1)); // run lengths seen from inside the range
+  if (!empty && to - from > 2 * m && hasMarker(inner, marker)) { // the markers are part of the selection
+    view.dispatch({ changes: [{ from, to: from + m }, { from: to - m, to }], selection: { anchor: from, head: to - 2 * m }, userEvent: "delete" });
+    return true;
+  }
+  view.dispatch({ changes: [{ from, insert: marker }, { from: to, insert: marker }], selection: at(from + m, to + m), userEvent: "input" });
+  return true;
+};
+const formatKeys = keymap.of([
+  { key: "Mod-b", run: toggleMarker("**"), preventDefault: true },
+  { key: "Mod-i", run: toggleMarker("*"), preventDefault: true },
+]);
+
 export const editorExtensions = [
   Prec.high(parser),
   taskTyping,
@@ -999,6 +1046,7 @@ export const editorExtensions = [
   Prec.highest(enterLeavesEmptyMarker),
   Prec.highest(enterBuildsTable),
   Prec.highest(leaveEmptyItemOrQuote),
+  Prec.highest(formatKeys),
   Prec.highest(fencePlugin),
   Prec.high(fenceArrowExit),
   Prec.high(subSupPlugin),
