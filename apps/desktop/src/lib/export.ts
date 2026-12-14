@@ -1,4 +1,5 @@
 import { noteTitle } from "./notes";
+import { slugify } from "./wiki";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -9,17 +10,10 @@ export const hasLocalAttachments = (text: string): boolean => /\]\(pending:/.tes
 
 /** File name (no extension, only [a-z0-9-], what Rust `vault_write` accepts) and Markdown body for the MAGOS vault inbox. */
 export function vaultFile(text: string, now: Date): { name: string; markdown: string } {
-  const slug = noteTitle(text)
-    .toLowerCase()
-    .replace(/[äöüß]/g, (c) => ({ ä: "ae", ö: "oe", ü: "ue", ß: "ss" })[c]!)
-    .normalize("NFKD")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 50)
-    .replace(/-+$/, "");
+  const slug = slugify(text);
   const body = `${text.trimEnd()}\n`;
   return {
-    name: `${ymd(now)}-${pad(now.getHours())}${pad(now.getMinutes())}-${slug || "notiz"}`,
+    name: `${ymd(now)}-${pad(now.getHours())}${pad(now.getMinutes())}-${slug}`,
     // A note that brings its own frontmatter keeps it; two blocks would break it.
     markdown: text.startsWith("---\n") ? body : `---\nquelle: pickyNotes\nerstellt: ${now.toISOString()}\n---\n\n${body}`,
   };

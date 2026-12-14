@@ -2,6 +2,8 @@
 export interface Note {
   id: string;
   text: string;
+  /** File name in the vault's `wiki/Notizen/`, fixed on the first write (see wiki.ts). */
+  file?: string;
 }
 export interface NotesState {
   active: string;

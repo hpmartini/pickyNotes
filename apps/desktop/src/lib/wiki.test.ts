@@ -1,0 +1,131 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Note } from "./notes";
+import { createWikiSync, slugify, type NotesStore } from "./wiki";
+
+describe("slugify", () => {
+  it("builds the file slug from the first line", () => {
+    expect(slugify("# Einkauf für Sonntag\nMilch")).toBe("einkauf-fuer-sonntag");
+    expect(slugify("Größe & Maße!")).toBe("groesse-masse");
+    expect(slugify("   \n\n")).toBe("neue-notiz");
+    expect(slugify("x".repeat(80))).toHaveLength(40);
+  });
+});
+
+function memoryStore() {
+  const files = new Map<string, string>();
+  const calls: string[] = [];
+  const store: NotesStore = {
+    list: async () => [...files].map(([name, text]) => ({ name, mtime: 0, head: text })),
+    read: async (name) => files.get(name) ?? "",
+    write: async (name, text) => {
+      calls.push(`write ${name}`);
+      files.set(name, text);
+    },
+    create: async (base, text) => {
+      let name = `${base}.md`;
+      for (let i = 2; files.has(name); i++) name = `${base}-${i}.md`;
+      calls.push(`create ${name}`);
+      files.set(name, text);
+      return name;
+    },
+  };
+  return { store, files, calls };
+}
+
+describe("wiki sync", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const note = (id: string, text: string, file?: string): Note => ({ id, text, ...(file ? { file } : {}) });
+
+  it("creates the file once after the debounce, then writes to the same name even when the title changes", async () => {
+    const { store, files, calls } = memoryStore();
+    const onFile = vi.fn();
+    const sync = createWikiSync(store, { onFile, delayMs: 400 });
+    sync.update([note("a", "Einkauf")]);
+    sync.update([note("a", "Einkauf\nMilch")]);
+    expect(calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(calls).toEqual(["create einkauf.md"]);
+    expect(onFile).toHaveBeenCalledWith("a", "einkauf.md");
+    sync.update([note("a", "Ganz anders\nMilch")]);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(calls).toEqual(["create einkauf.md", "write einkauf.md"]);
+    expect(files.get("einkauf.md")).toBe("Ganz anders\nMilch");
+  });
+
+  it("does not create a file for an empty note", async () => {
+    const { store, calls } = memoryStore();
+    const sync = createWikiSync(store, { onFile: () => {} });
+    sync.update([note("a", "  \n")]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls).toEqual([]);
+    expect(sync.dirty("a")).toBe(false);
+  });
+
+  it("a note loaded from its file is clean and not written back", async () => {
+    const { store, calls } = memoryStore();
+    const sync = createWikiSync(store, { onFile: () => {} });
+    sync.known("a", "x.md", "Text");
+    sync.update([note("a", "Text", "x.md")]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls).toEqual([]);
+    expect(sync.dirty("a")).toBe(false);
+  });
+
+  it("is dirty from the keystroke until the write succeeded", async () => {
+    const { store } = memoryStore();
+    const sync = createWikiSync(store, { onFile: () => {} });
+    sync.known("a", "x.md", "alt");
+    sync.update([note("a", "neu", "x.md")]);
+    expect(sync.dirty("a")).toBe(true);
+    await sync.flush();
+    expect(sync.dirty("a")).toBe(false);
+  });
+
+  it("a failed write stays dirty and is retried by the next flush", async () => {
+    const { store, files } = memoryStore();
+    const write = store.write;
+    let fail = true;
+    store.write = async (n, t) => (fail ? Promise.reject(new Error("disk")) : write(n, t));
+    const onError = vi.fn();
+    const sync = createWikiSync(store, { onFile: () => {}, onError });
+    sync.known("a", "x.md", "alt");
+    sync.update([note("a", "neu", "x.md")]);
+    await sync.flush();
+    expect(onError).toHaveBeenCalled();
+    expect(sync.dirty("a")).toBe(true);
+    fail = false;
+    await sync.flush();
+    expect(files.get("x.md")).toBe("neu");
+    expect(sync.dirty("a")).toBe(false);
+  });
+
+  it("a closed note with pending text is still written, unless it was forgotten (discarded)", async () => {
+    const { store, files } = memoryStore();
+    const sync = createWikiSync(store, { onFile: () => {} });
+    sync.known("a", "a.md", "");
+    sync.known("b", "b.md", "");
+    sync.update([note("a", "A", "a.md"), note("b", "B", "b.md")]);
+    sync.forget("b");
+    sync.update([]);
+    await sync.flush();
+    expect(files.get("a.md")).toBe("A");
+    expect(files.has("b.md")).toBe(false);
+  });
+
+  it("text typed while a create is in flight goes to the created file, not to a second one", async () => {
+    const { store, files, calls } = memoryStore();
+    const create = store.create;
+    let release!: () => void;
+    store.create = (b, t) => new Promise((r) => (release = () => r(create(b, t))));
+    const sync = createWikiSync(store, { onFile: () => {} });
+    sync.update([note("a", "Eins")]);
+    const done = sync.flush();
+    sync.update([note("a", "Eins zwei")]);
+    release();
+    await done;
+    await sync.flush();
+    expect(calls).toEqual(["create eins.md", "write eins.md"]);
+    expect(files.get("eins.md")).toBe("Eins zwei");
+  });
+});

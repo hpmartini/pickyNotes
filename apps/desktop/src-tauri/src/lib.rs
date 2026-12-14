@@ -312,6 +312,99 @@ fn vault_write(name: String, markdown: String) -> Result<String, String> {
     vault_write_at(&vault_inbox(), &name, &markdown)
 }
 
+/// Notes in the vault: `$PICKY_VAULT_DIR/wiki/Notizen` (tests), else `~/MAGOS/wiki/Notizen`. The only vault folder the app writes besides the inbox.
+fn notes_dir() -> std::path::PathBuf {
+    let root = std::env::var("PICKY_VAULT_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("MAGOS"));
+    root.join("wiki").join("Notizen")
+}
+
+/// A plain `.md` file name directly in the folder: no separator, no hidden file, no NUL. Umlauts and spaces (files Hape made by hand) are fine.
+fn note_name_ok(name: &str) -> bool {
+    (4..=200).contains(&name.len()) && name.ends_with(".md") && !name.starts_with('.') && !name.contains(['/', '\\', '\0'])
+}
+
+fn note_path(dir: &Path, name: &str) -> Result<std::path::PathBuf, String> {
+    if note_name_ok(name) { Ok(dir.join(name)) } else { Err(format!("Ungültiger Dateiname: {name}")) }
+}
+
+#[derive(serde::Serialize, Debug, PartialEq)]
+struct WikiEntry {
+    name: String,
+    mtime: f64,
+    head: String,
+}
+
+/// Every `.md` file, newest first, with its first 400 characters; a missing folder is an empty list.
+fn notes_list_at(dir: &Path) -> Result<Vec<WikiEntry>, String> {
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut out = vec![];
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let meta = match entry.metadata() { Ok(m) if m.is_file() => m, _ => continue };
+        if !note_name_ok(&name) { continue; }
+        let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64).unwrap_or(0.0);
+        let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+        out.push(WikiEntry { name, mtime, head: text.chars().take(400).collect() });
+    }
+    out.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
+    Ok(out)
+}
+
+fn notes_read_at(dir: &Path, name: &str) -> Result<String, String> {
+    std::fs::read_to_string(note_path(dir, name)?).map_err(|e| e.to_string())
+}
+
+/// Replaces the content: temp file in the same folder, then rename, so a crash never leaves half a note.
+fn notes_write_at(dir: &Path, name: &str, text: &str) -> Result<(), String> {
+    let path = note_path(dir, name)?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!(".{name}.tmp"));
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+/// Creates `<base>.md`, or `-2`, `-3` ... when taken; never overwrites. `base` is a slug ([a-z0-9-]).
+fn notes_create_at(dir: &Path, base: &str, text: &str) -> Result<String, String> {
+    let ok = (1..=100).contains(&base.len()) && !base.starts_with('-') && base.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !ok {
+        return Err(format!("Ungültiger Slug: {base}"));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    for n in 1..1000 {
+        let file = if n == 1 { format!("{base}.md") } else { format!("{base}-{n}.md") };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(&file)) {
+            Ok(mut f) => return f.write_all(text.as_bytes()).map(|_| file).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err(format!("Kein freier Dateiname für {base}"))
+}
+
+#[tauri::command]
+fn notes_list() -> Result<Vec<WikiEntry>, String> {
+    notes_list_at(&notes_dir())
+}
+
+#[tauri::command]
+fn notes_read(name: String) -> Result<String, String> {
+    notes_read_at(&notes_dir(), &name)
+}
+
+#[tauri::command]
+fn notes_write(name: String, text: String) -> Result<(), String> {
+    notes_write_at(&notes_dir(), &name, &text)
+}
+
+#[tauri::command]
+fn notes_create(base: String, text: String) -> Result<String, String> {
+    notes_create_at(&notes_dir(), &base, &text)
+}
+
 /// #16: an iCalendar text becomes a 0600 temp file. It stays until the OS clears the temp folder: the calendar app reads it after `open` has returned.
 fn ics_write_at(dir: &Path, ics: &str) -> Result<std::path::PathBuf, String> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -617,7 +710,7 @@ pub fn run() {
             Menu::with_items(h, &[&app, &edit])
         })
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![keychain_get, keychain_set, screenshot, whisperstorm, set_dock_visible, set_tray_visible, show_main_window, outbox_write, outbox_list, outbox_delete, outbox_reveal, drafts_write, drafts_list, drafts_delete, set_corner_radius, transcribe_audio, vault_write, vault_token_set, vault_token_present, vault_post, open_ics])
+        .invoke_handler(tauri::generate_handler![keychain_get, keychain_set, screenshot, whisperstorm, set_dock_visible, set_tray_visible, show_main_window, outbox_write, outbox_list, outbox_delete, outbox_reveal, drafts_write, drafts_list, drafts_delete, set_corner_radius, transcribe_audio, vault_write, vault_token_set, vault_token_present, vault_post, open_ics, notes_list, notes_read, notes_write, notes_create])
         .on_window_event(|window, event| {
             // Keep running in the background so the global hotkey can bring the window back.
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -876,6 +969,30 @@ mod tests {
         outbox_delete_at(&dir, "note-1").unwrap();
         assert!(outbox_list_at(&dir).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn notes_folder_create_write_list_and_name_checks() {
+        let dir = temp_dir("notes").join("wiki").join("Notizen");
+        assert!(notes_list_at(&dir).unwrap().is_empty(), "missing folder lists empty");
+        assert_eq!(notes_create_at(&dir, "einkauf", "# Einkauf\n").unwrap(), "einkauf.md");
+        assert_eq!(notes_create_at(&dir, "einkauf", "anders").unwrap(), "einkauf-2.md");
+        assert_eq!(notes_read_at(&dir, "einkauf.md").unwrap(), "# Einkauf\n");
+        notes_write_at(&dir, "einkauf.md", "neu ä\n").unwrap();
+        assert_eq!(notes_read_at(&dir, "einkauf.md").unwrap(), "neu ä\n");
+        std::fs::write(dir.join("Von Hand.md"), "extern").unwrap();
+        std::fs::write(dir.join("bild.png"), "x").unwrap();
+        std::fs::write(dir.join(".versteckt.md"), "x").unwrap();
+        let mut names: Vec<String> = notes_list_at(&dir).unwrap().into_iter().map(|e| e.name).collect();
+        names.sort();
+        assert_eq!(names, vec!["Von Hand.md", "einkauf-2.md", "einkauf.md"]);
+        for bad in ["../x.md", "a/b.md", "..\\x.md", ".h.md", "x.txt"] {
+            assert!(notes_write_at(&dir, bad, "x").is_err(), "{bad}");
+            assert!(notes_read_at(&dir, bad).is_err(), "{bad}");
+        }
+        assert!(notes_create_at(&dir, "../x", "x").is_err());
+        assert!(!dir.parent().unwrap().join("x.md").exists());
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap().parent().unwrap());
     }
 
     #[test]
