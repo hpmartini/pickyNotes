@@ -10,6 +10,7 @@ import { loadVaultConfig, retryQueued, sendNote, vaultStatusLine, type VaultDeps
 import { createDraftSaver, restoreDrafts } from "./lib/drafts";
 import { SearchView } from "./SearchView";
 import { SettingsModal, URL_KEY } from "./SettingsModal";
+import { useWiki } from "./useWiki";
 
 async function client(): Promise<PickyClient> {
   const baseUrl = localStorage.getItem(URL_KEY);
@@ -29,6 +30,10 @@ const configured = async () => !!localStorage.getItem(URL_KEY) && !!(await token
 
 export function App() {
   const [notes, setNotes] = useState(loadNotes);
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
+  const wiki = useWiki(notesRef, setNotes);
+  useEffect(() => wiki.wiki?.sync.update(notes.notes), [wiki.wiki, notes]);
   // Whether the window has the keyboard: the frame lights up in the accent colour, an unfocused window is dimmed.
   const [focused, setFocused] = useState(() => document.hasFocus());
   useEffect(() => {
@@ -87,8 +92,6 @@ export function App() {
     refresh();
     return queue.subscribe(refresh);
   }, [queue]);
-  const notesRef = useRef(notes);
-  notesRef.current = notes;
   const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   /** The active tab's text is the Markdown source, copied as is. */
   const copyActiveNote = async () => {
