@@ -509,6 +509,7 @@ fn apply_dock(app: &AppHandle, visible: bool) -> Result<(), String> {
 }
 
 const TRAY_ID: &str = "main-tray";
+const APP_QUIT_ID: &str = "app-quit";
 
 #[derive(Debug, PartialEq)]
 enum MenuAction {
@@ -586,9 +587,19 @@ fn apply_tray(app: &AppHandle, visible: bool) -> tauri::Result<()> {
     Ok(())
 }
 
+static QUIT_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True only for the first quit request, so a second trigger (tray plus Cmd+Q) does not start a second timer.
+fn first_quit(flag: &std::sync::atomic::AtomicBool) -> bool {
+    !flag.swap(true, std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Quits after the webview wrote its pending notes (it answers "picky:quit" with `quit_app`);
 /// quits anyway after a few seconds when it does not answer.
 fn request_quit(app: &AppHandle) {
+    if !first_quit(&QUIT_REQUESTED) {
+        return;
+    }
     if app.emit("picky:quit", ()).is_err() {
         return app.exit(0);
     }
@@ -744,8 +755,14 @@ pub fn run() {
                     &PredefinedMenuItem::select_all(h, None)?,
                 ],
             )?;
-            let app = Submenu::with_items(h, "pickyNotes", true, &[&PredefinedMenuItem::hide(h, None)?, &PredefinedMenuItem::quit(h, None)?])?;
+            let app = Submenu::with_items(h, "pickyNotes", true, &[&PredefinedMenuItem::hide(h, None)?, &MenuItem::with_id(h, APP_QUIT_ID, "pickyNotes beenden", true, Some("CmdOrCtrl+Q"))?])?;
             Menu::with_items(h, &[&app, &edit])
+        })
+        // Cmd+Q goes through request_quit like the tray: the predefined quit item would exit before pending notes are written.
+        .on_menu_event(|app, e| {
+            if e.id.as_ref() == APP_QUIT_ID {
+                request_quit(app);
+            }
         })
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
@@ -829,6 +846,14 @@ mod tests {
     fn shell_prefs_round_trip() {
         let p = ShellPrefs { dock: false, tray: true };
         assert_eq!(parse_prefs(&serde_json::to_string(&p).unwrap()), p);
+    }
+
+    #[test]
+    fn quit_request_counts_only_once() {
+        let flag = std::sync::atomic::AtomicBool::new(false);
+        assert!(first_quit(&flag));
+        assert!(!first_quit(&flag));
+        assert!(!first_quit(&flag));
     }
 
     #[test]
