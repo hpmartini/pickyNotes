@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { clampTextWidth, DEFAULT_HOTKEYS, keydownToAccelerator, loadHotkeys, loadShell, loadTextWidth, saveHotkeys, saveShell, saveTextWidth } from "./settings";
+import { clampTextWidth, DEFAULT_COLORS, DEFAULT_HOTKEYS, loadColors, saveColors, keydownToAccelerator, loadHotkeys, loadShell, loadTextWidth, saveHotkeys, saveShell, saveTextWidth } from "./settings";
 
 const ev = (code: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({ code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
 
@@ -72,5 +72,25 @@ describe("stored settings", () => {
     expect(loadShell()).toEqual({ dock: true, tray: false });
     saveShell({ dock: false, tray: true });
     expect(loadShell()).toEqual({ dock: false, tray: true });
+  });
+});
+
+describe("colour preferences", () => {
+  it("defaults to system theme without overrides", () => {
+    expect(loadColors()).toEqual(DEFAULT_COLORS);
+    expect(DEFAULT_COLORS.mode).toBe("system");
+  });
+  it("round-trips mode and overrides", () => {
+    const c = { mode: "dark" as const, overrides: { light: {}, dark: { accent: "#ff0000", bg: "#101010", fg: "#eeeeee" } } };
+    saveColors(c);
+    expect(loadColors()).toEqual(c);
+  });
+  it("drops invalid values and normalises case and #rgb", () => {
+    localStorage.setItem("picky.colors", JSON.stringify({ mode: "neon", overrides: { dark: { accent: "#ABCDEF", bg: "red", fg: "#fff", x: "#000000" }, light: "nope" } }));
+    expect(loadColors()).toEqual({ mode: "system", overrides: { light: {}, dark: { accent: "#abcdef", fg: "#ffffff" } } });
+  });
+  it("falls back to the defaults on broken JSON", () => {
+    localStorage.setItem("picky.colors", "{");
+    expect(loadColors()).toEqual(DEFAULT_COLORS);
   });
 });

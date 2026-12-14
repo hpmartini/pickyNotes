@@ -1,17 +1,12 @@
 /* One set of tokens for colour, spacing and shape; components below only reference these. */
 :root {
-  color-scheme: light dark;
-  --bg: #fff; --surface: #f6f6f8; --fg: #1a1a1a; --muted: #666; --line: #d8d8d8;
-  --accent: #5b3fd1; --accent-fg: #fff; --danger: #c0262d;
+  /* colour tokens (--bg --surface --fg --muted --line --accent --accent-fg --danger) and color-scheme come from src/lib/theme.ts */
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
   --radius: 8px; --radius-lg: 12px; --ease: 120ms ease;
   /* the native window is clipped with this radius too: App reads it once and passes it to Rust (set_corner_radius) */
   --window-radius: 12px;
   --shadow: 0 12px 32px rgb(0 0 0 / 0.18);
   --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #16161a; --surface: #1f1f25; --fg: #ececf0; --muted: #9a9aa5; --line: #34343c; --accent: #9b86ff; --accent-fg: #16161a; --danger: #ff7a80; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple-system, system-ui, sans-serif; }
@@ -98,6 +93,10 @@ small { color: var(--muted); overflow-wrap: anywhere; }
 .dialog fieldset { display: grid; gap: var(--space-3); margin: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .dialog legend { padding: 0 var(--space-1); color: var(--muted); }
 .dialog fieldset button { justify-self: start; }
+.color-modes { display: flex; gap: var(--space-4); }
+.color-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.color-row input[type="color"] { width: 48px; height: 28px; padding: 2px; }
+.contrast-warning { margin: 0; color: var(--danger); font-size: 12px; }
 label { display: grid; gap: var(--space-1); font-weight: 500; }
 /* Shortcut rows: label left, key field next to the icon buttons on the right (reset, delete). */
 .shortcut-row { display: grid; grid-template-columns: minmax(5.5rem, 1fr) minmax(8rem, 13rem) auto auto; align-items: center; gap: var(--space-2); }

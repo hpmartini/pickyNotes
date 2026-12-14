@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "./Dialog";
-import { clampTextWidth, DEFAULT_HOTKEYS, DEFAULT_SHORTCUTS, keydownToAccelerator, loadHotkeys, loadShell, loadShortcuts, saveHotkeys, saveShell, saveShortcuts, TEXT_WIDTH, type Hotkeys, type ShellPrefs, type Shortcuts } from "./lib/settings";
+import { clampTextWidth, COLOR_KEYS, DEFAULT_COLORS, DEFAULT_HOTKEYS, loadColors, saveColors, type ColorKey, type ColorPrefs, DEFAULT_SHORTCUTS, keydownToAccelerator, loadHotkeys, loadShell, loadShortcuts, saveHotkeys, saveShell, saveShortcuts, TEXT_WIDTH, type Hotkeys, type ShellPrefs, type Shortcuts } from "./lib/settings";
+import { applyColors, AA_TEXT, contrastIssues, effectiveAppearance, resolvePalette, type Palette } from "./lib/theme";
 import { applyHotkeys, setDockVisible, setTrayVisible, token, vaultToken, type HotkeyErrors } from "./lib/tauri";
 import { loadVaultConfig, saveVaultConfig, validGeraet } from "./lib/vault";
 
@@ -16,6 +17,7 @@ export function SettingsModal({ onClose, textWidth, onTextWidth }: { onClose: ()
       <VaultForm />
       <HotkeySettings />
       <ShortcutSettings />
+      <ColorSettings />
       <TextWidthSettings width={textWidth} onChange={onTextWidth} />
       <ShellSettings />
     </Dialog>
@@ -231,6 +233,50 @@ function ShellSettings() {
       <label className="check"><input type="checkbox" checked={shell.tray} onChange={(e) => void change({ ...shell, tray: e.target.checked })} /> Menüleisten-Icon anzeigen</label>
       {!shell.dock && !shell.tray && <p role="alert">Ohne Dock und Menüleisten-Icon ist die App nur per Tastenkürzel erreichbar.</p>}
       {error && <p role="alert">{error}</p>}
+    </fieldset>
+  );
+}
+
+const COLOR_LABELS: Record<ColorKey, string> = { accent: "Akzentfarbe", bg: "Hintergrund", fg: "Text" };
+const PAIR_LABELS: Record<keyof Palette, string> = { bg: "Hintergrund", surface: "Fläche", fg: "Text", muted: "Gedämpfter Text", line: "Linie", accent: "Akzent", accentFg: "Text auf Akzent", danger: "Fehler" };
+
+/** Theme (hell/dunkel/System) and colours per appearance, applied live and kept in localStorage; poor contrast only warns. */
+function ColorSettings() {
+  const [prefs, setPrefs] = useState(loadColors);
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const on = () => setSystemDark(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  const appearance = effectiveAppearance(prefs.mode, systemDark);
+  const palette = resolvePalette(appearance, prefs.overrides[appearance]);
+  const issues = contrastIssues(palette);
+  const apply = (next: ColorPrefs) => (setPrefs(next), saveColors(next), void applyColors(next, document.documentElement, systemDark));
+  const setColor = (k: ColorKey, v: string) => apply({ ...prefs, overrides: { ...prefs.overrides, [appearance]: { ...prefs.overrides[appearance], [k]: v } } });
+  const modes: [ColorPrefs["mode"], string][] = [["system", "System"], ["light", "Hell"], ["dark", "Dunkel"]];
+
+  return (
+    <fieldset>
+      <legend>Farben</legend>
+      <div role="radiogroup" aria-label="Erscheinungsbild" className="color-modes">
+        {modes.map(([m, label]) => (
+          <label key={m} className="check"><input type="radio" name="color-mode" checked={prefs.mode === m} onChange={() => apply({ ...prefs, mode: m })} /> {label}</label>
+        ))}
+      </div>
+      {COLOR_KEYS.map((k) => (
+        <label key={k} className="color-row">
+          <span>{COLOR_LABELS[k]} ({appearance === "dark" ? "Dunkel" : "Hell"})</span>
+          <input type="color" value={palette[k]} onChange={(e) => setColor(k, e.target.value)} />
+        </label>
+      ))}
+      {issues.length > 0 && (
+        <p role="status" className="contrast-warning">
+          Zu wenig Kontrast (WCAG AA verlangt {AA_TEXT}:1): {issues.map((i) => `${PAIR_LABELS[i.fg]} auf ${PAIR_LABELS[i.bg]} ${i.ratio.toFixed(2)}:1`).join("; ")}
+        </p>
+      )}
+      <button type="button" onClick={() => apply(DEFAULT_COLORS)}>Farben auf Standard</button>
     </fieldset>
   );
 }
