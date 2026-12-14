@@ -148,6 +148,16 @@ describe("wiki sync", () => {
     expect(calls).toEqual(["create eins.md", "write eins.md"]);
     expect(files.get("eins.md")).toBe("Eins zwei");
   });
+
+  it("a drain with nothing to write does not block later writes", async () => {
+    const { store, files } = memoryStore();
+    const sync = createWikiSync(store, { onFile: () => {} });
+    sync.update([note("a", "")]);
+    await sync.flush(); // nothing dirty: finishes without awaiting anything
+    sync.update([note("a", "Später")]);
+    await sync.flush();
+    expect(files.get("spaeter.md")).toBe("Später");
+  });
 });
 
 describe("overview", () => {

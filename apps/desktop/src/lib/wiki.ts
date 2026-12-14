@@ -106,31 +106,31 @@ export function createWikiSync(
     }, ms);
   };
 
+  // `running` is cleared by `.finally` (a later microtask), never inside the run: a run with nothing to write
+  // finishes synchronously, and clearing it there would leave a settled promise behind that swallows every later drain.
   const drain = (force: boolean): Promise<void> =>
     (running ??= (async () => {
-      try {
-        const next = () => [...latest.values()].find((n) => isDirty(n) && (force || wait(n) === 0));
-        for (let n = next(); n; n = next()) {
-          const { id, text } = n;
-          try {
-            const file = files.get(id);
-            if (file) await store.write(file, text);
-            else {
-              const name = await store.create(slugify(text), text);
-              files.set(id, name);
-              opts.onFile(id, name);
-            }
-            saved.set(id, text);
-          } catch (e) {
-            opts.onError?.(e);
-            return;
+      const next = () => [...latest.values()].find((n) => isDirty(n) && (force || wait(n) === 0));
+      for (let n = next(); n; n = next()) {
+        const { id, text } = n;
+        try {
+          const file = files.get(id);
+          if (file) await store.write(file, text);
+          else {
+            const name = await store.create(slugify(text), text);
+            files.set(id, name);
+            opts.onFile(id, name);
           }
-          if (!current.has(id) && latest.get(id)?.text === text) drop(id);
+          saved.set(id, text);
+        } catch (e) {
+          opts.onError?.(e);
+          return;
         }
-      } finally {
-        running = undefined;
+        if (!current.has(id) && latest.get(id)?.text === text) drop(id);
       }
-    })());
+    })().finally(() => {
+      running = undefined;
+    }));
 
   const flush = () => {
     clearTimeout(timer);
