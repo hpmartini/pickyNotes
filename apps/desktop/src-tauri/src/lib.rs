@@ -312,6 +312,26 @@ fn vault_write(name: String, markdown: String) -> Result<String, String> {
     vault_write_at(&vault_inbox(), &name, &markdown)
 }
 
+/// Export target: an absolute `.md`/`.html` path with an existing parent folder, as the save dialog hands it over. Anything else is refused.
+fn export_path_ok(path: &Path) -> Result<(), String> {
+    let ext_ok = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("html"));
+    if !path.is_absolute() || !ext_ok || path.to_string_lossy().contains('\0') || path.is_dir() {
+        return Err("Ungültiger Exportpfad".to_string());
+    }
+    if !path.parent().is_some_and(|p| p.is_dir()) {
+        return Err("Zielordner fehlt".to_string());
+    }
+    Ok(())
+}
+
+/// Writes an exported note to exactly the path the user chose in the save dialog (the dialog asked before overwriting). Writes one file, deletes and moves nothing.
+#[tauri::command]
+fn export_write(path: String, text: String) -> Result<(), String> {
+    let path = std::path::PathBuf::from(path);
+    export_path_ok(&path)?;
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Notes in the vault: `$PICKY_VAULT_DIR/wiki/Notizen` (tests), else `~/MAGOS/wiki/Notizen`. The only vault folder the app writes besides the inbox.
 fn notes_dir() -> std::path::PathBuf {
     let root = std::env::var("PICKY_VAULT_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("MAGOS"));
@@ -710,7 +730,8 @@ pub fn run() {
             Menu::with_items(h, &[&app, &edit])
         })
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![keychain_get, keychain_set, screenshot, whisperstorm, set_dock_visible, set_tray_visible, show_main_window, outbox_write, outbox_list, outbox_delete, outbox_reveal, drafts_write, drafts_list, drafts_delete, set_corner_radius, transcribe_audio, vault_write, vault_token_set, vault_token_present, vault_post, open_ics, notes_list, notes_read, notes_write, notes_create])
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![keychain_get, keychain_set, screenshot, whisperstorm, set_dock_visible, set_tray_visible, show_main_window, outbox_write, outbox_list, outbox_delete, outbox_reveal, drafts_write, drafts_list, drafts_delete, set_corner_radius, transcribe_audio, vault_write, vault_token_set, vault_token_present, vault_post, open_ics, notes_list, notes_read, notes_write, notes_create, export_write])
         .on_window_event(|window, event| {
             // Keep running in the background so the global hotkey can bring the window back.
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -740,6 +761,21 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_writes_only_the_chosen_file_and_refuses_odd_paths() {
+        let dir = std::env::temp_dir().join(format!("picky-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("notiz.html");
+        export_write(file.to_string_lossy().into_owned(), "<p>x</p>".to_string()).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "<p>x</p>");
+        assert!(export_write("relativ.md".to_string(), "x".to_string()).is_err());
+        assert!(export_write(dir.join("notiz.txt").to_string_lossy().into_owned(), "x".to_string()).is_err());
+        assert!(export_write(dir.join("fehlt").join("a.md").to_string_lossy().into_owned(), "x".to_string()).is_err());
+        assert!(export_write(dir.to_string_lossy().into_owned(), "x".to_string()).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     use std::os::unix::net::UnixListener;
 
     fn temp_sock(name: &str) -> std::path::PathBuf {

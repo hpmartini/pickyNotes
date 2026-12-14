@@ -15,6 +15,8 @@ import { startRecorder, type Recorder } from "./lib/recorder";
 import { buildIcs, hasLocalAttachments, vaultFile, type Termin } from "./lib/export";
 import { subscribeVault, type VaultSync } from "./lib/vault";
 import { TerminModal } from "./TerminModal";
+import { ExportModal } from "./ExportModal";
+import { exportNote, type ExportMode } from "./lib/save";
 
 const MAX_BYTES = 100 * 1024 * 1024; // sanity cap against freezing the webview; the server decides (413 above MAX_ATTACHMENT_MB without an object store)
 
@@ -62,6 +64,7 @@ export function CaptureView({ queue, send, screenshot, vault, vaultSync, openIcs
   activeIdRef.current = activeId;
   const sending = useRef(false); // Save is waiting for a transcription: a second click must not send twice
   const [status, setStatus] = useState("");
+  const [exportOpen, setExportOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [starting, setStarting] = useState(false); // start can wait on the microphone prompt for up to 30 s
   const [audioElapsed, setAudioElapsed] = useState<number | null>(null); // seconds while a voice note is being recorded
@@ -175,6 +178,17 @@ export function CaptureView({ queue, send, screenshot, vault, vaultSync, openIcs
       if (notesRef.current.find((n) => n.id === id)?.text === sent) {
         onSent(id);
       }
+    }
+  }
+
+  /** Export of the active note (Markdown, HTML, Speichern unter); the dialog closes, the result lands in the status line. */
+  async function doExport(mode: ExportMode) {
+    setExportOpen(false);
+    try {
+      const file = await exportNote(text, mode);
+      if (file) setStatus(`Exportiert: ${file}`);
+    } catch (e) {
+      setStatus(`Nicht exportiert (${e instanceof Error ? e.message : e})`);
     }
   }
 
@@ -371,6 +385,7 @@ export function CaptureView({ queue, send, screenshot, vault, vaultSync, openIcs
           <input type="file" hidden onChange={(e) => pickFile(e.target.files?.[0])} />
         </label>
         <button onClick={insertTable}>Tabelle</button>
+        <button onClick={() => setExportOpen(true)} disabled={!text.trim()} title="Notiz als Markdown oder HTML exportieren">Exportieren</button>
         {vault && <button onClick={toVault} disabled={!text.trim()} title="Als Markdown in den MAGOS-Eingang (~/MAGOS/raw) legen">Vault</button>}
         {vaultSync && <button onClick={() => void toVaultHttp()} disabled={!text.trim()} title="Notiz (und Anhänge) an den MAGOS-Vault-Eingang senden">An Vault senden</button>}
         {openIcs && <button onClick={() => setTerminOpen(true)} disabled={!text.trim()} title="Notiz in einen Kalendertermin umwandeln">Termin</button>}
@@ -378,6 +393,7 @@ export function CaptureView({ queue, send, screenshot, vault, vaultSync, openIcs
         {vaultSync?.status(activeId) && <p className="status vault-status" data-testid="vault-status">{vaultSync.status(activeId)}</p>}
       </div>
     </section>
+      {exportOpen && <ExportModal onClose={() => setExportOpen(false)} onExport={(m) => void doExport(m)} />}
       {terminOpen && <TerminModal text={text} onClose={() => setTerminOpen(false)} onCreate={(t) => void createTermin(t)} />}
       {pendingOpen && (
         <PendingModal
