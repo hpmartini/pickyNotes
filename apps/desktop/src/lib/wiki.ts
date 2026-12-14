@@ -72,7 +72,8 @@ export function entryDate(mtime: number, now = Date.now()): string {
  * or after `createDelayMs` without changes; a pause mid-title does not freeze a partial name. `flush` never waits.
  * A file is only overwritten while it still holds what was last saved (or already the new text). When it was changed
  * or removed outside PickyNotes, it stays as it is and the note's text goes to a new file (`onConflict(old, new)`).
- * After a failure the timer waits `retryMs` before it tries again.
+ * After a failure the timer waits `retryMs` before it tries again. Typing without a pause does not hold back the write of a
+ * note that has a file for longer than `maxWaitMs`; a new file still waits for its finished first line (see above).
  */
 export function createWikiSync(
   store: Pick<NotesStore, "read" | "write" | "create">,
@@ -80,14 +81,20 @@ export function createWikiSync(
     onFile(id: string, name: string): void;
     onError?(e: unknown): void;
     onConflict?(file: string, copy: string): void;
+    /** The note's text is now in its file. */
+    onSaved?(id: string, text: string): void;
     delayMs?: number;
     createDelayMs?: number;
     retryMs?: number;
+    maxWaitMs?: number;
   },
 ) {
   const delayMs = opts.delayMs ?? 400;
   const retryMs = opts.retryMs ?? 3000;
   let failed = false;
+  const maxWaitMs = opts.maxWaitMs ?? 1500;
+  /** When a note with a file first became dirty since the last timer run (start of the maximum wait). */
+  let since: number | undefined;
   const createDelayMs = opts.createDelayMs ?? 1200;
   const changed = new Map<string, number>();
   const latest = new Map<string, Note>();
@@ -111,6 +118,7 @@ export function createWikiSync(
     clearTimeout(timer);
     timer = setTimeout(() => {
       timer = undefined;
+      since = undefined;
       void drain(false).then(() => {
         const left = [...latest.values()].filter(isDirty).map(wait);
         if (left.length && !timer) schedule(Math.max(failed ? retryMs : 0, Math.min(...left)));
@@ -138,6 +146,7 @@ export function createWikiSync(
             if (file !== undefined && disk !== undefined) opts.onConflict?.(file, name);
           }
           saved.set(id, text);
+          opts.onSaved?.(id, text);
         } catch (e) {
           failed = true;
           opts.onError?.(e);
@@ -152,6 +161,7 @@ export function createWikiSync(
   const flush = () => {
     clearTimeout(timer);
     timer = undefined;
+    since = undefined;
     return running ? running.then(() => drain(true)) : drain(true);
   };
 
@@ -166,7 +176,13 @@ export function createWikiSync(
       }
       for (const [id, n] of latest) if (!current.has(id) && !isDirty(n)) drop(id);
       const dirty = [...latest.values()].filter(isDirty);
-      if (dirty.length) schedule(Math.max(delayMs, Math.min(...dirty.map(wait))));
+      if (!dirty.length) return;
+      let ms = Math.max(delayMs, Math.min(...dirty.map(wait)));
+      if (dirty.some((n) => files.has(n.id))) {
+        since ??= Date.now();
+        ms = Math.min(ms, Math.max(0, since + maxWaitMs - Date.now()));
+      }
+      schedule(ms);
     },
     /** The note's text was just read from (or is known to equal) `file`. */
     known(id: string, file: string, text: string) {

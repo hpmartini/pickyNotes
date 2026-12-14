@@ -277,3 +277,38 @@ test("AC-1 conflict: outside change and unsaved text both end up on disk", async
   await expect.poll(() => read("konflikt-2.md"), { timeout: 2000, intervals: [100] }).toBe("Konflikt\nalt lokal!");
   expect(read("konflikt.md")).toBe("Konflikt\nalt\nvon außen");
 });
+
+// Review round 2 blocker: text typed but not yet written when the app goes away is not dropped by the next start.
+// Writes are aborted until after the restart (no flush gets through), then the start must write the tab's text.
+const restartUnsaved = async (page: import("@playwright/test").Page, name: string, title: string, outside?: string) => {
+  at(name, `${title}\nalt`, 1);
+  await page.goto("/");
+  await sidebar(page).getByRole("button", { name: new RegExp(title) }).click();
+  await expect(page.locator(".cm-content")).toContainText("alt");
+  const writes = /\/__picky\/notes(\/|\?|$)/;
+  const block = (r: import("@playwright/test").Route) => (r.request().method() === "GET" ? r.continue() : r.abort());
+  await page.route(writes, block);
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Meta+ArrowDown");
+  await page.keyboard.type(" LOKAL", { delay: 5 });
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("picky.notes") ?? ""), { timeout: 2000 }).toContain("alt LOKAL");
+  if (outside !== undefined) writeFileSync(join(dir, name), outside);
+  const startRead = page.waitForResponse((r) => r.url().endsWith(`/__picky/notes/${name}`) && r.request().method() === "GET");
+  await page.reload();
+  await startRead;
+  await page.unroute(writes, block);
+};
+
+test("AC-1 restart keeps unsaved text and writes it when the file did not change", async ({ page }) => {
+  await restartUnsaved(page, "neustart.md", "Neustart");
+  await expect(page.locator(".cm-content")).toContainText("alt LOKAL");
+  await expect.poll(() => read("neustart.md"), { timeout: 6000, intervals: [200] }).toBe("Neustart\nalt LOKAL");
+  expect(mdFiles().filter((f) => f.startsWith("neustart"))).toEqual(["neustart.md"]);
+});
+
+test("AC-1 restart with unsaved text and a file changed meanwhile keeps both", async ({ page }) => {
+  await restartUnsaved(page, "wechsel.md", "Wechsel", "Wechsel\nalt\nEXTERN");
+  await expect.poll(() => read("wechsel-2.md"), { timeout: 6000, intervals: [200] }).toBe("Wechsel\nalt LOKAL");
+  expect(read("wechsel.md")).toBe("Wechsel\nalt\nEXTERN");
+  await expect(sidebar(page).getByRole("status")).toContainText("wechsel-2.md");
+});

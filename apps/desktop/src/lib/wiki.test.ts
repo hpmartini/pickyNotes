@@ -57,6 +57,21 @@ describe("wiki sync", () => {
     expect(files.get("einkauf.md")).toBe("Ganz anders\nMilch");
   });
 
+  it("writes within 2 s while typing goes on without a pause (the debounce has a maximum wait)", async () => {
+    const { store, files } = memoryStore();
+    files.set("plan.md", "Plan");
+    const sync = createWikiSync(store, { onFile: vi.fn() });
+    sync.known("a", "plan.md", "Plan");
+    let text = "Plan";
+    for (let t = 0; t < 2000; t += 200) {
+      text += "x";
+      sync.update([note("a", text, "plan.md")]);
+      await vi.advanceTimersByTimeAsync(200);
+    }
+    expect(files.get("plan.md")).not.toBe("Plan");
+    expect(text.startsWith(files.get("plan.md")!)).toBe(true);
+  });
+
   it("waits for the first line before it names the file: a pause mid-title does not freeze a partial slug", async () => {
     const { store, calls } = memoryStore();
     const sync = createWikiSync(store, { onFile: () => {}, delayMs: 400, createDelayMs: 1200 });

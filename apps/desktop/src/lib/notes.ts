@@ -8,6 +8,8 @@ export interface Note {
   file?: string;
   /** Bumped when the text was replaced from outside the editor (file reload), so the editor remounts with it. */
   rev?: number;
+  /** The file's text as last written or read; text that differs from it is not in the file yet (kept across restarts). */
+  base?: string;
 }
 export interface NotesState {
   active: string;

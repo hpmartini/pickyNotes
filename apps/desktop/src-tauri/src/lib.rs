@@ -571,7 +571,7 @@ fn apply_tray(app: &AppHandle, visible: bool) -> tauri::Result<()> {
                 show_main(app);
                 let _ = app.emit("picky:open-settings", ());
             }
-            Some(MenuAction::Quit) => app.exit(0),
+            Some(MenuAction::Quit) => request_quit(app),
             None => {}
         })
         .on_tray_icon_event(|tray, e| {
@@ -584,6 +584,24 @@ fn apply_tray(app: &AppHandle, visible: bool) -> tauri::Result<()> {
     }
     tray.build(app)?;
     Ok(())
+}
+
+/// Quits after the webview wrote its pending notes (it answers "picky:quit" with `quit_app`);
+/// quits anyway after a few seconds when it does not answer.
+fn request_quit(app: &AppHandle) {
+    if app.emit("picky:quit", ()).is_err() {
+        return app.exit(0);
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        app.exit(0);
+    });
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -731,7 +749,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![keychain_get, keychain_set, screenshot, whisperstorm, set_dock_visible, set_tray_visible, show_main_window, outbox_write, outbox_list, outbox_delete, outbox_reveal, drafts_write, drafts_list, drafts_delete, set_corner_radius, transcribe_audio, vault_write, vault_token_set, vault_token_present, vault_post, open_ics, notes_list, notes_read, notes_write, notes_create, export_write])
+        .invoke_handler(tauri::generate_handler![keychain_get, keychain_set, screenshot, whisperstorm, set_dock_visible, set_tray_visible, show_main_window, outbox_write, outbox_list, outbox_delete, outbox_reveal, drafts_write, drafts_list, drafts_delete, set_corner_radius, transcribe_audio, vault_write, vault_token_set, vault_token_present, vault_post, open_ics, notes_list, notes_read, notes_write, notes_create, export_write, quit_app])
         .on_window_event(|window, event| {
             // Keep running in the background so the global hotkey can bring the window back.
             if let WindowEvent::CloseRequested { api, .. } = event {

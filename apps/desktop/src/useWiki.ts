@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { newNote, type NotesState } from "./lib/notes";
+import { invoke } from "@tauri-apps/api/core";
+import { flushThenQuit } from "./lib/quit";
+import { inTauri } from "./lib/tauri";
 import { createWikiSync, openNotesStore, type NotesStore, type WikiEntry } from "./lib/wiki";
 
 type Sync = ReturnType<typeof createWikiSync>;
@@ -12,7 +15,7 @@ const REFRESH_MS = 5000;
 
 /**
  * Connects the open notes to the vault's `wiki/Notizen/` folder: every note is written there on its own
- * (debounced), file-backed tabs are reloaded from their file at start (the file wins), and the folder listing
+ * (debounced), file-backed tabs without unsaved text are reloaded from their file at start (the file wins), and the folder listing
  * is kept fresh for the overview so files created outside PickyNotes show up too. An open tab without unsaved
  * changes takes its file's text when the file changed outside (seen by the listing, or when its entry is clicked).
  * `wiki` stays null without a notes folder; the app then works as before (local tabs only).
@@ -44,13 +47,17 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
           void store.list().then(setEntries, () => undefined);
         },
         onError: (e) => setError(`Notiz nicht gespeichert: ${e instanceof Error ? e.message : String(e)}`),
+        onSaved: (id, text) => setNotes((s) => (s.notes.some((n) => n.id === id && n.base !== text) ? { ...s, notes: s.notes.map((n) => (n.id === id ? { ...n, base: text } : n)) } : s)),
         onConflict: (file, copy) => setNotice(`„${file}“ wurde außerhalb von PickyNotes geändert und bleibt so. Deine Fassung liegt in „${copy}“.`),
       });
-      // The file is the truth: a tab that already has a file shows what is in it now (edited elsewhere meanwhile).
+      // The file is the truth: a tab that already has a file shows what is in it now (edited elsewhere meanwhile),
+      // unless the tab holds text that never reached the file (`base` = what the file had): that text stays and is written,
+      // or goes to a copy when the file changed meanwhile. A tab from before `base` existed counts as unsaved when it differs.
       const backed = notesRef.current.notes.filter((n) => n.file);
       const read = await Promise.all(backed.map((n) => store.read(n.file!).then((text) => ({ id: n.id, file: n.file!, text }), () => ({ id: n.id, file: undefined, text: n.text }))));
       if (!alive) return;
       const byId = new Map(read.map((r) => [r.id, r]));
+      const unsaved = new Set(notesRef.current.notes.filter((n) => byId.get(n.id)?.file && n.text !== byId.get(n.id)!.text && n.text !== n.base).map((n) => n.id));
       // The editor reads its text only at mount: a tab whose file changed bumps `rev` so it remounts (same id, so drafts still match).
       // A file that vanished keeps the tab's text and gets a new file on the next write (nothing is lost).
       const apply = (s: NotesState): NotesState => ({
@@ -59,10 +66,12 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
           const r = byId.get(n.id);
           if (!r) return n;
           if (!r.file) return { id: n.id, text: n.text };
-          return r.text === n.text ? n : { ...n, text: r.text, rev: (n.rev ?? 0) + 1 };
+          if (unsaved.has(n.id)) return n;
+          return r.text === n.text ? { ...n, base: r.text } : { ...n, text: r.text, base: r.text, rev: (n.rev ?? 0) + 1 };
         }),
       });
-      for (const r of read) if (r.file) sync.known(r.id, r.file, r.text);
+      const base = new Map(notesRef.current.notes.map((n) => [n.id, n.base ?? ""]));
+      for (const r of read) if (r.file) sync.known(r.id, r.file, unsaved.has(r.id) ? base.get(r.id)! : r.text);
       const next = apply(notesRef.current);
       notesRef.current = next;
       setNotes(apply);
@@ -92,9 +101,12 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
         const text = await w.store.read(file).catch(() => undefined);
         const cur = notesRef.current.notes.find((n) => n.id === tab.id);
         if (text === undefined || !cur || cur.file !== file || cur.text === text || w.sync.dirty(cur.id)) continue;
-        w.sync.known(cur.id, file, text);
-        // Only when nothing was typed meanwhile; the editor reads its text at mount, so `rev` remounts it.
-        setNotes((s) => ({ ...s, notes: s.notes.map((n) => (n.id === cur.id && n.text === cur.text ? { ...n, text, rev: (n.rev ?? 0) + 1 } : n)) }));
+        // Only when nothing was typed meanwhile (else the next write sees the outside change and keeps both);
+        // the editor reads its text at mount, so `rev` remounts it.
+        setNotes((s) => ({
+          ...s,
+          notes: s.notes.map((n) => (n.id === cur.id && n.text === cur.text ? (w.sync.known(cur.id, file, text), { ...n, text, base: text, rev: (n.rev ?? 0) + 1 }) : n)),
+        }));
       }
     },
     [notesRef, setNotes],
@@ -141,7 +153,7 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
       }
       try {
         const text = await wiki.store.read(name);
-        const n = { ...newNote(text), file: name };
+        const n = { ...newNote(text), file: name, base: text };
         wiki.sync.known(n.id, name, text);
         setNotes((s) => {
           const again = s.notes.find((x) => x.file === name);
@@ -156,6 +168,16 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
     },
     [wiki, notesRef, setNotes, reloadClean],
   );
+
+  // "Beenden" (tray) asks the webview first, so notes not yet written reach their file before the app ends.
+  const wikiRef = useRef(wiki);
+  wikiRef.current = wiki;
+  useEffect(() => {
+    if (!inTauri()) return;
+    const quit = () => void flushThenQuit(() => wikiRef.current?.sync.flush() ?? Promise.resolve(), () => invoke("quit_app"));
+    const unlisten = import("@tauri-apps/api/event").then((m) => m.listen("picky:quit", quit));
+    return () => void unlisten.then((f) => f(), () => undefined);
+  }, []);
 
   const dismissNotice = useCallback(() => setNotice(null), []);
 
