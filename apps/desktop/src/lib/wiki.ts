@@ -49,8 +49,16 @@ export const entryPreview = (e: WikiEntry): string =>
  * A note gets its file on the first non-empty write and keeps that name when its title changes later.
  * A note is dirty while its text differs from the last successful write (or read); a failed write stays dirty and is retried.
  * A note that leaves the list while dirty is still written, unless `forget` dropped it (discard).
+ * The file name is taken from the first line, so a new note is created only once that line is finished (a newline)
+ * or after `createDelayMs` without changes; a pause mid-title does not freeze a partial name. `flush` never waits.
  */
-export function createWikiSync(store: Pick<NotesStore, "write" | "create">, opts: { onFile(id: string, name: string): void; onError?(e: unknown): void; delayMs?: number }) {
+export function createWikiSync(
+  store: Pick<NotesStore, "write" | "create">,
+  opts: { onFile(id: string, name: string): void; onError?(e: unknown): void; delayMs?: number; createDelayMs?: number },
+) {
+  const delayMs = opts.delayMs ?? 400;
+  const createDelayMs = opts.createDelayMs ?? 1200;
+  const changed = new Map<string, number>();
   const latest = new Map<string, Note>();
   const files = new Map<string, string>();
   const saved = new Map<string, string>();
@@ -59,16 +67,31 @@ export function createWikiSync(store: Pick<NotesStore, "write" | "create">, opts
   let running: Promise<void> | undefined;
 
   const isDirty = (n: Note) => (files.has(n.id) ? saved.get(n.id) !== n.text : n.text.trim() !== "");
+  /** Time until a dirty note may be written by the timer (0 = now). */
+  const wait = (n: Note) => (files.has(n.id) || n.text.includes("\n") ? 0 : Math.max(0, createDelayMs - (Date.now() - (changed.get(n.id) ?? 0))));
   const drop = (id: string) => {
     latest.delete(id);
+    changed.delete(id);
     files.delete(id);
     saved.delete(id);
   };
 
-  const drain = (): Promise<void> =>
+  const schedule = (ms: number) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      void drain(false).then(() => {
+        const left = [...latest.values()].filter(isDirty).map(wait);
+        if (left.length && !timer) schedule(Math.min(...left));
+      });
+    }, ms);
+  };
+
+  const drain = (force: boolean): Promise<void> =>
     (running ??= (async () => {
       try {
-        for (let n = [...latest.values()].find(isDirty); n; n = [...latest.values()].find(isDirty)) {
+        const next = () => [...latest.values()].find((n) => isDirty(n) && (force || wait(n) === 0));
+        for (let n = next(); n; n = next()) {
           const { id, text } = n;
           try {
             const file = files.get(id);
@@ -93,7 +116,7 @@ export function createWikiSync(store: Pick<NotesStore, "write" | "create">, opts
   const flush = () => {
     clearTimeout(timer);
     timer = undefined;
-    return drain();
+    return running ? running.then(() => drain(true)) : drain(true);
   };
 
   return {
@@ -101,14 +124,13 @@ export function createWikiSync(store: Pick<NotesStore, "write" | "create">, opts
     update(notes: Note[]) {
       current = new Set(notes.map((n) => n.id));
       for (const n of notes) {
+        if (latest.get(n.id)?.text !== n.text) changed.set(n.id, Date.now());
         latest.set(n.id, n);
         if (n.file && !files.has(n.id)) files.set(n.id, n.file);
       }
       for (const [id, n] of latest) if (!current.has(id) && !isDirty(n)) drop(id);
-      if ([...latest.values()].some(isDirty)) {
-        clearTimeout(timer);
-        timer = setTimeout(flush, opts.delayMs ?? 400);
-      }
+      const dirty = [...latest.values()].filter(isDirty);
+      if (dirty.length) schedule(Math.max(delayMs, Math.min(...dirty.map(wait))));
     },
     /** The note's text was just read from (or is known to equal) `file`. */
     known(id: string, file: string, text: string) {

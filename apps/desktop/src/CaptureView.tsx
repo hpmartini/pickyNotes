@@ -55,6 +55,7 @@ const MISSING_CONFIG = "Server-URL/Token fehlen – Notiz liegt im Postausgang";
 
 export function CaptureView({ queue, send, screenshot, vault, vaultSync, openIcs, hotkey, onHotkeyHandled, notes, activeId, onChange, onSent, inert, configured, onOpenAsNote, onRevealOutbox, pendingOpen, onClosePending }: Props) {
   const text = notes.find((n) => n.id === activeId)?.text ?? "";
+  const rev = notes.find((n) => n.id === activeId)?.rev;
   const notesRef = useRef(notes);
   notesRef.current = notes;
   const activeIdRef = useRef(activeId);
@@ -353,7 +354,7 @@ export function CaptureView({ queue, send, screenshot, vault, vaultSync, openIcs
     <section aria-label="Erfassen" inert={inert || terminOpen}>
       <div className="editor">
         <AtomicCodeMirrorEditor
-          documentId={activeId} // the editor reads markdownSource only at mount; a stable id per note keeps focus while typing, a new note id remounts it
+          documentId={rev ? `${activeId}#${rev}` : activeId} // the editor reads markdownSource only at mount; a stable id per note keeps focus while typing, a new note id (or a file reload's rev) remounts it
           markdownSource={text}
           onMarkdownChange={onChange}
           extensions={extensions}

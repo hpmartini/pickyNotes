@@ -38,18 +38,19 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
       const backed = notesRef.current.notes.filter((n) => n.file);
       const read = await Promise.all(backed.map((n) => store.read(n.file!).then((text) => ({ id: n.id, file: n.file!, text }), () => ({ id: n.id, file: undefined, text: n.text }))));
       if (!alive) return;
-      // The editor reads its text only at mount (keyed by note id): a tab whose file changed gets a new id so it remounts.
-      const fresh = new Map(read.map((r) => [r.id, r.file && r.text !== backed.find((n) => n.id === r.id)!.text ? crypto.randomUUID() : r.id]));
       const byId = new Map(read.map((r) => [r.id, r]));
+      // The editor reads its text only at mount: a tab whose file changed bumps `rev` so it remounts (same id, so drafts still match).
       // A file that vanished keeps the tab's text and gets a new file on the next write (nothing is lost).
       const apply = (s: NotesState): NotesState => ({
-        active: fresh.get(s.active) ?? s.active,
+        ...s,
         notes: s.notes.map((n) => {
           const r = byId.get(n.id);
-          return r ? (r.file ? { id: fresh.get(n.id)!, text: r.text, file: r.file } : { id: n.id, text: n.text }) : n;
+          if (!r) return n;
+          if (!r.file) return { id: n.id, text: n.text };
+          return r.text === n.text ? n : { ...n, text: r.text, rev: (n.rev ?? 0) + 1 };
         }),
       });
-      for (const r of read) if (r.file) sync.known(fresh.get(r.id)!, r.file, r.text);
+      for (const r of read) if (r.file) sync.known(r.id, r.file, r.text);
       const next = apply(notesRef.current);
       notesRef.current = next;
       setNotes(apply);

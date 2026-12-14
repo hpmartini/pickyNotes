@@ -53,6 +53,26 @@ describe("wiki sync", () => {
     expect(files.get("einkauf.md")).toBe("Ganz anders\nMilch");
   });
 
+  it("waits for the first line before it names the file: a pause mid-title does not freeze a partial slug", async () => {
+    const { store, calls } = memoryStore();
+    const sync = createWikiSync(store, { onFile: () => {}, delayMs: 400, createDelayMs: 1200 });
+    sync.update([note("a", "Ein")]);
+    await vi.advanceTimersByTimeAsync(600); // thinking pause
+    expect(calls).toEqual([]);
+    sync.update([note("a", "Einkauf\nMilch")]); // first line finished
+    await vi.advanceTimersByTimeAsync(400);
+    expect(calls).toEqual(["create einkauf.md"]);
+    // a one-line note is created after the longer idle time, and flush (hide, close) never waits
+    sync.update([note("a", "Einkauf\nMilch"), note("b", "Kurz")]);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(calls).toEqual(["create einkauf.md"]);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(calls).toEqual(["create einkauf.md", "create kurz.md"]);
+    sync.update([note("a", "Einkauf\nMilch"), note("b", "Kurz"), note("c", "Halb")]);
+    await sync.flush();
+    expect(calls).toEqual(["create einkauf.md", "create kurz.md", "create halb.md"]);
+  });
+
   it("does not create a file for an empty note", async () => {
     const { store, calls } = memoryStore();
     const sync = createWikiSync(store, { onFile: () => {} });

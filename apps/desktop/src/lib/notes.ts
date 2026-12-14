@@ -4,6 +4,8 @@ export interface Note {
   text: string;
   /** File name in the vault's `wiki/Notizen/`, fixed on the first write (see wiki.ts). */
   file?: string;
+  /** Bumped when the text was replaced from outside the editor (file reload), so the editor remounts with it. */
+  rev?: number;
 }
 export interface NotesState {
   active: string;
