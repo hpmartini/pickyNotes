@@ -16,7 +16,11 @@ function memoryStore() {
   const calls: string[] = [];
   const store: NotesStore = {
     list: async () => [...files].map(([name, text]) => ({ name, mtime: 0, head: text })),
-    read: async (name) => files.get(name) ?? "",
+    read: async (name) => {
+      const t = files.get(name);
+      if (t === undefined) throw new Error(`404 ${name}`);
+      return t;
+    },
     write: async (name, text) => {
       calls.push(`write ${name}`);
       files.set(name, text);
@@ -109,6 +113,7 @@ describe("wiki sync", () => {
     store.write = async (n, t) => (fail ? Promise.reject(new Error("disk")) : write(n, t));
     const onError = vi.fn();
     const sync = createWikiSync(store, { onFile: () => {}, onError });
+    files.set("x.md", "alt");
     sync.known("a", "x.md", "alt");
     sync.update([note("a", "neu", "x.md")]);
     await sync.flush();
@@ -123,6 +128,7 @@ describe("wiki sync", () => {
   it("a closed note with pending text is still written, unless it was forgotten (discarded)", async () => {
     const { store, files } = memoryStore();
     const sync = createWikiSync(store, { onFile: () => {} });
+    files.set("a.md", "");
     sync.known("a", "a.md", "");
     sync.known("b", "b.md", "");
     sync.update([note("a", "A", "a.md"), note("b", "B", "b.md")]);
@@ -147,6 +153,64 @@ describe("wiki sync", () => {
     await sync.flush();
     expect(calls).toEqual(["create eins.md", "write eins.md"]);
     expect(files.get("eins.md")).toBe("Eins zwei");
+  });
+
+  it("never overwrites a file changed outside: the local text goes to a new file, the outside change stays", async () => {
+    const { store, files, calls } = memoryStore();
+    const onFile = vi.fn();
+    const onConflict = vi.fn();
+    const sync = createWikiSync(store, { onFile, onConflict });
+    files.set("plan.md", "Plan\nalt");
+    sync.known("a", "plan.md", "Plan\nalt");
+    files.set("plan.md", "Plan\nalt\nEXTERN WICHTIG"); // edited in another editor
+    sync.update([note("a", "Plan\naltx", "plan.md")]);
+    await sync.flush();
+    expect(files.get("plan.md")).toBe("Plan\nalt\nEXTERN WICHTIG");
+    expect(files.get("plan-2.md")).toBe("Plan\naltx");
+    expect(calls).toEqual(["create plan-2.md"]);
+    expect(onFile).toHaveBeenCalledWith("a", "plan-2.md");
+    expect(onConflict).toHaveBeenCalledWith("plan.md", "plan-2.md");
+    expect(sync.dirty("a")).toBe(false);
+    sync.update([note("a", "Plan\naltxy", "plan-2.md")]);
+    await sync.flush();
+    expect(files.get("plan-2.md")).toBe("Plan\naltxy");
+    expect(files.get("plan.md")).toBe("Plan\nalt\nEXTERN WICHTIG");
+  });
+
+  it("writes when the file still holds what was last saved or already holds the new text", async () => {
+    const { store, files, calls } = memoryStore();
+    const sync = createWikiSync(store, { onFile: () => {} });
+    files.set("a.md", "A");
+    files.set("b.md", "B neu");
+    sync.known("a", "a.md", "A");
+    sync.known("b", "b.md", "B");
+    sync.update([note("a", "A neu", "a.md"), note("b", "B neu", "b.md")]);
+    await sync.flush();
+    expect(calls).toEqual(["write a.md", "write b.md"]);
+  });
+
+  it("a file deleted outside gets the text in a new file", async () => {
+    const { store, files, calls } = memoryStore();
+    const sync = createWikiSync(store, { onFile: () => {} });
+    sync.known("a", "weg.md", "Weg");
+    sync.update([note("a", "Weg\nnoch da", "weg.md")]);
+    await sync.flush();
+    expect(calls).toEqual(["create weg.md"]);
+    expect(files.get("weg.md")).toBe("Weg\nnoch da");
+  });
+
+  it("a store that keeps failing is retried with a pause, not in a tight loop", async () => {
+    const { store } = memoryStore();
+    let tries = 0;
+    store.create = async () => {
+      tries++;
+      throw new Error("disk");
+    };
+    const sync = createWikiSync(store, { onFile: () => {}, onError: () => {} });
+    sync.update([note("a", "Eins\nzwei")]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(tries).toBeGreaterThan(0);
+    expect(tries).toBeLessThanOrEqual(2);
   });
 
   it("a drain with nothing to write does not block later writes", async () => {

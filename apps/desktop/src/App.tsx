@@ -246,6 +246,8 @@ export function App() {
           status={wiki.status}
           entries={wiki.entries}
           error={wiki.error}
+          notice={wiki.notice}
+          onDismissNotice={wiki.dismissNotice}
           activeFile={notes.notes.find((n) => n.id === notes.active)?.file}
           onOpen={(name) => {
             void wiki.openFile(name);

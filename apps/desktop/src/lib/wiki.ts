@@ -70,12 +70,24 @@ export function entryDate(mtime: number, now = Date.now()): string {
  * A note that leaves the list while dirty is still written, unless `forget` dropped it (discard).
  * The file name is taken from the first line, so a new note is created only once that line is finished (a newline)
  * or after `createDelayMs` without changes; a pause mid-title does not freeze a partial name. `flush` never waits.
+ * A file is only overwritten while it still holds what was last saved (or already the new text). When it was changed
+ * or removed outside PickyNotes, it stays as it is and the note's text goes to a new file (`onConflict(old, new)`).
+ * After a failure the timer waits `retryMs` before it tries again.
  */
 export function createWikiSync(
-  store: Pick<NotesStore, "write" | "create">,
-  opts: { onFile(id: string, name: string): void; onError?(e: unknown): void; delayMs?: number; createDelayMs?: number },
+  store: Pick<NotesStore, "read" | "write" | "create">,
+  opts: {
+    onFile(id: string, name: string): void;
+    onError?(e: unknown): void;
+    onConflict?(file: string, copy: string): void;
+    delayMs?: number;
+    createDelayMs?: number;
+    retryMs?: number;
+  },
 ) {
   const delayMs = opts.delayMs ?? 400;
+  const retryMs = opts.retryMs ?? 3000;
+  let failed = false;
   const createDelayMs = opts.createDelayMs ?? 1200;
   const changed = new Map<string, number>();
   const latest = new Map<string, Note>();
@@ -101,7 +113,7 @@ export function createWikiSync(
       timer = undefined;
       void drain(false).then(() => {
         const left = [...latest.values()].filter(isDirty).map(wait);
-        if (left.length && !timer) schedule(Math.min(...left));
+        if (left.length && !timer) schedule(Math.max(failed ? retryMs : 0, Math.min(...left)));
       });
     }, ms);
   };
@@ -110,19 +122,24 @@ export function createWikiSync(
   // finishes synchronously, and clearing it there would leave a settled promise behind that swallows every later drain.
   const drain = (force: boolean): Promise<void> =>
     (running ??= (async () => {
+      failed = false;
       const next = () => [...latest.values()].find((n) => isDirty(n) && (force || wait(n) === 0));
       for (let n = next(); n; n = next()) {
         const { id, text } = n;
         try {
           const file = files.get(id);
-          if (file) await store.write(file, text);
+          // Read-then-write: an outside change in the milliseconds between the two is not caught.
+          const disk = file === undefined ? undefined : await store.read(file).catch(() => undefined);
+          if (file !== undefined && disk !== undefined && (disk === saved.get(id) || disk === text)) await store.write(file, text);
           else {
             const name = await store.create(slugify(text), text);
             files.set(id, name);
             opts.onFile(id, name);
+            if (file !== undefined && disk !== undefined) opts.onConflict?.(file, name);
           }
           saved.set(id, text);
         } catch (e) {
+          failed = true;
           opts.onError?.(e);
           return;
         }

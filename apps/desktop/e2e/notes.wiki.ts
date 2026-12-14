@@ -236,3 +236,44 @@ test("AC-7 closing without unsaved changes does not ask", async ({ page }) => {
   await expect(page.getByRole("tab", { name: "Unverändert" })).toHaveCount(0);
   await expect(askDialog(page)).toHaveCount(0);
 });
+
+// Review round 1 blocker: an outside change of an open note must not be overwritten by the next keystroke.
+test("AC-1 an open note without unsaved changes takes an outside change, typing then keeps both", async ({ page }) => {
+  at("plan.md", "Plan\nalt", 1);
+  await page.goto("/");
+  await sidebar(page).getByRole("button", { name: /Plan/ }).click();
+  await expect(page.locator(".cm-content")).toContainText("alt");
+  writeFileSync(join(dir, "plan.md"), "Plan\nalt\nEXTERN WICHTIG");
+  await expect(page.locator(".cm-content")).toContainText("EXTERN WICHTIG", { timeout: 7000 }); // periodic refresh, ≤5 s
+  await sidebar(page).getByRole("button", { name: /Plan/ }).click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Meta+ArrowDown");
+  await page.keyboard.type("x");
+  await expect.poll(() => read("plan.md"), { timeout: 2000, intervals: [100] }).toBe("Plan\nalt\nEXTERN WICHTIGx");
+  expect(mdFiles().filter((f) => f.startsWith("plan"))).toEqual(["plan.md"]);
+});
+
+// A tab with unsaved text whose file changes outside: the file keeps the outside change, the tab's text goes to -2.
+test("AC-1 conflict: outside change and unsaved text both end up on disk", async ({ page }) => {
+  at("konflikt.md", "Konflikt\nalt", 1);
+  await page.goto("/");
+  await sidebar(page).getByRole("button", { name: /Konflikt/ }).click();
+  await expect(page.locator(".cm-content")).toContainText("alt");
+  // the outside edit lands right before the app checks the file (between keystroke and write)
+  await page.route("**/__picky/notes/konflikt.md", async (r) => {
+    if (r.request().method() === "GET") writeFileSync(join(dir, "konflikt.md"), "Konflikt\nalt\nvon außen");
+    await r.continue();
+  });
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Meta+ArrowDown");
+  await page.keyboard.type(" lokal", { delay: 5 });
+  await expect.poll(() => read("konflikt-2.md"), { timeout: 3000, intervals: [100] }).toBe("Konflikt\nalt lokal");
+  expect(read("konflikt.md")).toBe("Konflikt\nalt\nvon außen");
+  await expect(sidebar(page).getByRole("status")).toContainText("konflikt-2.md");
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: join(shots, "konflikt.png") });
+  // the tab now belongs to the copy: further typing goes there
+  await page.keyboard.type("!");
+  await expect.poll(() => read("konflikt-2.md"), { timeout: 2000, intervals: [100] }).toBe("Konflikt\nalt lokal!");
+  expect(read("konflikt.md")).toBe("Konflikt\nalt\nvon außen");
+});

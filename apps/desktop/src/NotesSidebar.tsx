@@ -5,6 +5,9 @@ interface Props {
   status: "loading" | "ready" | "error";
   entries: WikiEntry[] | null;
   error: string | null;
+  /** Hint that stays until dismissed (a note went to a new file because its file was changed outside). */
+  notice?: string | null;
+  onDismissNotice?(): void;
   /** File name of the note shown in the editor, if it has one. */
   activeFile: string | undefined;
   onOpen(name: string): void;
@@ -13,7 +16,7 @@ interface Props {
 }
 
 /** Overview of `wiki/Notizen/` like Apple Notes: newest first, title, date and preview line, search on top. */
-export function NotesSidebar({ status, entries, error, activeFile, onOpen, onRetry, inert }: Props) {
+export function NotesSidebar({ status, entries, error, notice, onDismissNotice, activeFile, onOpen, onRetry, inert }: Props) {
   const [query, setQuery] = useState("");
   const list = useMemo(() => (entries ? overview(entries, query) : []), [entries, query]);
   const now = Date.now();
@@ -25,6 +28,12 @@ export function NotesSidebar({ status, entries, error, activeFile, onOpen, onRet
         <div className="notes-error">
           <p role="alert">{error}</p>
           <button onClick={onRetry}>Erneut versuchen</button>
+        </div>
+      )}
+      {notice && (
+        <div className="notes-error">
+          <p role="status">{notice}</p>
+          <button onClick={onDismissNotice}>OK</button>
         </div>
       )}
       {status === "loading" && <p className="hint">Notizen werden geladen …</p>}

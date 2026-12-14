@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { newNote, type NotesState } from "./lib/notes";
 import { createWikiSync, openNotesStore, type NotesStore, type WikiEntry } from "./lib/wiki";
 
@@ -13,13 +13,18 @@ const REFRESH_MS = 5000;
 /**
  * Connects the open notes to the vault's `wiki/Notizen/` folder: every note is written there on its own
  * (debounced), file-backed tabs are reloaded from their file at start (the file wins), and the folder listing
- * is kept fresh for the overview so files created outside PickyNotes show up too.
+ * is kept fresh for the overview so files created outside PickyNotes show up too. An open tab without unsaved
+ * changes takes its file's text when the file changed outside (seen by the listing, or when its entry is clicked).
  * `wiki` stays null without a notes folder; the app then works as before (local tabs only).
  */
 export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispatch<SetStateAction<NotesState>>) {
   const [wiki, setWiki] = useState<Wiki | null>(null);
   const [entries, setEntries] = useState<WikiEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** A note went to a new file because its own file was changed outside; stays until the next conflict or reopen. */
+  const [notice, setNotice] = useState<string | null>(null);
+  /** mtime per file at the last listing, to spot outside changes of open files. */
+  const seen = useRef(new Map<string, number>());
   /** off: no notes folder in this build; error: the folder could not be listed (retry with `reopen`). */
   const [status, setStatus] = useState<"off" | "loading" | "ready" | "error">("loading");
   const [attempt, setAttempt] = useState(0);
@@ -32,12 +37,14 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
       if (!opened) return setStatus("off");
       const { store } = opened;
       setEntries(opened.entries);
+      seen.current = new Map(opened.entries.map((e) => [e.name, e.mtime]));
       const sync = createWikiSync(store, {
         onFile: (id, name) => {
           setNotes((s) => ({ ...s, notes: s.notes.map((n) => (n.id === id ? { ...n, file: name } : n)) }));
           void store.list().then(setEntries, () => undefined);
         },
         onError: (e) => setError(`Notiz nicht gespeichert: ${e instanceof Error ? e.message : String(e)}`),
+        onConflict: (file, copy) => setNotice(`„${file}“ wurde außerhalb von PickyNotes geändert und bleibt so. Deine Fassung liegt in „${copy}“.`),
       });
       // The file is the truth: a tab that already has a file shows what is in it now (edited elsewhere meanwhile).
       const backed = notesRef.current.notes.filter((n) => n.file);
@@ -76,9 +83,36 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
     setAttempt((a) => a + 1);
   }, []);
 
+  /** Open tabs of these files without unsaved changes take the file's current text (the file is the truth). */
+  const reloadClean = useCallback(
+    async (w: Wiki, names: Set<string>) => {
+      const tabs = notesRef.current.notes.filter((n) => n.file && names.has(n.file) && !w.sync.dirty(n.id));
+      for (const tab of tabs) {
+        const file = tab.file!;
+        const text = await w.store.read(file).catch(() => undefined);
+        const cur = notesRef.current.notes.find((n) => n.id === tab.id);
+        if (text === undefined || !cur || cur.file !== file || cur.text === text || w.sync.dirty(cur.id)) continue;
+        w.sync.known(cur.id, file, text);
+        // Only when nothing was typed meanwhile; the editor reads its text at mount, so `rev` remounts it.
+        setNotes((s) => ({ ...s, notes: s.notes.map((n) => (n.id === cur.id && n.text === cur.text ? { ...n, text, rev: (n.rev ?? 0) + 1 } : n)) }));
+      }
+    },
+    [notesRef, setNotes],
+  );
+
   const refresh = useCallback(() => {
-    if (wiki) void wiki.store.list().then((l) => (setEntries(l), setError(null)), (e) => setError(`Notizordner nicht lesbar: ${e instanceof Error ? e.message : String(e)}`));
-  }, [wiki]);
+    if (!wiki) return;
+    void wiki.store.list().then(
+      (l) => {
+        setEntries(l);
+        setError(null);
+        const changed = new Set(l.filter((e) => seen.current.get(e.name) !== e.mtime).map((e) => e.name));
+        seen.current = new Map(l.map((e) => [e.name, e.mtime]));
+        if (changed.size) void reloadClean(wiki, changed);
+      },
+      (e) => setError(`Notizordner nicht lesbar: ${e instanceof Error ? e.message : String(e)}`),
+    );
+  }, [wiki, reloadClean]);
 
   useEffect(() => {
     if (!wiki) return;
@@ -101,7 +135,10 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
     async (name: string) => {
       if (!wiki) return;
       const open = notesRef.current.notes.find((n) => n.file === name);
-      if (open) return setNotes((s) => ({ ...s, active: open.id }));
+      if (open) {
+        setNotes((s) => ({ ...s, active: open.id }));
+        return reloadClean(wiki, new Set([name]));
+      }
       try {
         const text = await wiki.store.read(name);
         const n = { ...newNote(text), file: name };
@@ -117,8 +154,10 @@ export function useWiki(notesRef: MutableRefObject<NotesState>, setNotes: Dispat
         setError(`Notiz nicht lesbar: ${e instanceof Error ? e.message : String(e)}`);
       }
     },
-    [wiki, notesRef, setNotes],
+    [wiki, notesRef, setNotes, reloadClean],
   );
 
-  return { wiki, entries, error, status, refresh, reopen, openFile };
+  const dismissNotice = useCallback(() => setNotice(null), []);
+
+  return { wiki, entries, error, notice, dismissNotice, status, refresh, reopen, openFile };
 }
