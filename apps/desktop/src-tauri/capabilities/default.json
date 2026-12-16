@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: show/hide/focus from the global hotkeys, drag by the top bar; no filesystem, shell or network plugin access.",
+  "description": "Main window: show/hide/focus from the global hotkeys, drag by the top bar; save dialog only (no filesystem, shell or network plugin access).",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -14,6 +14,7 @@
     "core:window:allow-start-dragging",
     "global-shortcut:allow-register",
     "global-shortcut:allow-unregister",
-    "global-shortcut:allow-is-registered"
+    "global-shortcut:allow-is-registered",
+    "dialog:allow-save"
   ]
 }

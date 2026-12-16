@@ -339,3 +339,39 @@ test("an empty bullet lines up with its siblings and text under a list is flush 
 });
 
 test.use({ colorScheme: "light" });
+
+test("list: Enter continues, Tab/Shift+Tab indent/outdent, Enter on an empty item ends the list", async ({ page }) => {
+  await page.goto("/");
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("- a", { delay: 10 });
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("b", { delay: 10 });
+  await page.keyboard.press("Tab");
+  expect(await activeText(page)).toBe("- a\n  - b");
+  await page.keyboard.press("Shift+Tab");
+  expect(await activeText(page)).toBe("- a\n- b");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter"); // empty item ends the list
+  await page.keyboard.type("text", { delay: 10 });
+  expect(await activeText(page)).toBe("- a\n- b\n\ntext");
+});
+
+test("Mod-b / Mod-i toggle bold and italic, not hijacked by the app shortcuts", async ({ page }) => {
+  await page.goto("/");
+  await page.locator(".cm-content").click();
+  await page.keyboard.type("ab cd", { delay: 10 });
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("ControlOrMeta+b");
+  expect(await activeText(page)).toBe("ab **cd**");
+  await page.keyboard.press("ControlOrMeta+b");
+  expect(await activeText(page)).toBe("ab cd");
+  await page.keyboard.press("ControlOrMeta+i");
+  expect(await activeText(page)).toBe("ab *cd*");
+  await page.keyboard.press("ControlOrMeta+i");
+  expect(await activeText(page)).toBe("ab cd");
+  await page.keyboard.press("End");
+  await page.keyboard.press("ControlOrMeta+b");
+  await page.keyboard.type("x", { delay: 10 });
+  expect(await activeText(page)).toBe("ab **cdx**");
+});

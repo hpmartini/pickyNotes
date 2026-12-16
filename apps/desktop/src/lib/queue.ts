@@ -1,5 +1,6 @@
 import { ApiError, type CaptureInput } from "@pickynotes/shared";
 import { openDB, type IDBPDatabase } from "idb";
+import { newId } from "./id";
 
 export interface QueuedCapture {
   key?: number;
@@ -56,7 +57,7 @@ export class CaptureQueue {
   /** Stores the capture with a stable clientId (the server dedupes retries on it) in both stores. Throws only if neither worked. */
   async enqueue(input: CaptureInput): Promise<Enqueued> {
     await this.ready;
-    const clientId = input.clientId ?? crypto.randomUUID();
+    const clientId = input.clientId ?? newId();
     const item = { input: { ...input, clientId }, queuedAt: Date.now() } satisfies QueuedCapture;
     // An absent outbox is a missing store, not a successful write.
     const [idb, file] = await Promise.allSettled([this.db.then((d) => d.add(STORE, item) as Promise<number>), this.outbox ? this.outbox.write(item) : Promise.reject(new Error("no outbox"))]);

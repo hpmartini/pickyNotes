@@ -633,3 +633,87 @@ describe("List markers render only once a space follows", () => {
     expect(q(view, ".cm-pn-bare-marker")).toBe(0);
   });
 });
+
+describe("Cmd+B / Cmd+I toggle bold and italic (Typora-like)", () => {
+  const mod = (view: EditorView, key: string) => {
+    const mac = /Mac/.test(navigator.platform);
+    return runScopeHandlers(view, new KeyboardEvent("keydown", { key, ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true }), "editor");
+  };
+  const sel = (view: EditorView, anchor: number, head = anchor) => view.dispatch({ selection: { anchor, head } });
+
+  it("Mod-b wraps the selection in ** and keeps it selected", () => {
+    const view = mount("ab cd ef");
+    sel(view, 3, 5);
+    expect(mod(view, "b")).toBe(true);
+    expect(doc(view)).toBe("ab **cd** ef");
+    expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe("cd");
+  });
+
+  it("Mod-b on an already bold selection removes the markers", () => {
+    const view = mount("ab **cd** ef");
+    sel(view, 5, 7);
+    mod(view, "b");
+    expect(doc(view)).toBe("ab cd ef");
+  });
+
+  it("Mod-b on a selection that includes the markers removes them", () => {
+    const view = mount("ab **cd** ef");
+    sel(view, 3, 9);
+    mod(view, "b");
+    expect(doc(view)).toBe("ab cd ef");
+  });
+
+  it("Mod-i wraps in * and unwraps again", () => {
+    const view = mount("ab cd ef");
+    sel(view, 3, 5);
+    mod(view, "i");
+    expect(doc(view)).toBe("ab *cd* ef");
+    mod(view, "i");
+    expect(doc(view)).toBe("ab cd ef");
+  });
+
+  it("italic and bold are independent on ***x***", () => {
+    const view = mount("***cd***");
+    sel(view, 3, 5);
+    mod(view, "i");
+    expect(doc(view)).toBe("**cd**");
+    mod(view, "i");
+    expect(doc(view)).toBe("***cd***");
+    mod(view, "b");
+    expect(doc(view)).toBe("*cd*");
+  });
+
+  it("Mod-i on bold text italicises instead of unwrapping the bold", () => {
+    const view = mount("**cd**");
+    sel(view, 2, 4);
+    mod(view, "i");
+    expect(doc(view)).toBe("***cd***");
+  });
+
+  it("without selection on an empty spot inserts **** with the caret in the middle", () => {
+    const view = mount("ab ");
+    mod(view, "b");
+    expect(doc(view)).toBe("ab ****");
+    expect(view.state.selection.main.head).toBe(5);
+    mod(view, "b"); // again: removes the empty pair
+    expect(doc(view)).toBe("ab ");
+  });
+
+  it("without selection formats the word under the caret and keeps the caret in it", () => {
+    const view = mount("ab cd ef");
+    sel(view, 4);
+    mod(view, "b");
+    expect(doc(view)).toBe("ab **cd** ef");
+    expect(view.state.selection.main.head).toBe(6);
+    mod(view, "b");
+    expect(doc(view)).toBe("ab cd ef");
+    expect(view.state.selection.main.head).toBe(4);
+  });
+
+  it("Mod-i is not swallowed by CodeMirror's select-parent-syntax", () => {
+    const view = mount("- ab");
+    sel(view, 3);
+    mod(view, "i");
+    expect(doc(view)).toBe("- *ab*");
+  });
+});

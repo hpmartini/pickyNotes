@@ -1,3 +1,5 @@
+import { parseHex } from "./contrast";
+
 /** The combination is remembered while the hotkey is off; `enabled: false` means it is not registered at all. */
 export interface HotkeyConfig {
   key: string;
@@ -74,6 +76,24 @@ export function jumpIndex(acc: string | null, jumpTab: string): number | null {
 const HOTKEYS_KEY = "picky.hotkeys";
 const SHELL_KEY = "picky.shell";
 const WIDTH_KEY = "picky.textWidth";
+const TABS_KEY = "picky.tabs";
+
+/** Tabs across the top (default) or as a column left of the editor. */
+export function loadTabsVertical(): boolean {
+  try {
+    return localStorage.getItem(TABS_KEY) === "vertical";
+  } catch {
+    return false;
+  }
+}
+
+export function saveTabsVertical(vertical: boolean): void {
+  try {
+    localStorage.setItem(TABS_KEY, vertical ? "vertical" : "horizontal");
+  } catch {
+    /* storage unavailable: applies for this session only */
+  }
+}
 
 export const TEXT_WIDTH = { min: 400, max: 2000, step: 20, initial: 800 };
 
@@ -159,4 +179,50 @@ export function keydownToAccelerator(e: Pick<KeyboardEvent, "code" | "metaKey" |
   const key = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit\d$/.test(e.code) ? e.code.slice(5) : /^F\d{1,2}$/.test(e.code) ? e.code : NAMED_KEYS[e.code];
   if (!key || !(e.metaKey || e.ctrlKey || e.altKey)) return null;
   return [e.metaKey && "Command", e.ctrlKey && "Control", e.altKey && "Alt", e.shiftKey && "Shift", key].filter(Boolean).join("+");
+}
+
+/** Colours the user may change per appearance; everything else in the palette follows from these. */
+export type ColorKey = "accent" | "bg" | "fg";
+export const COLOR_KEYS: ColorKey[] = ["accent", "bg", "fg"];
+export type ColorOverrides = Partial<Record<ColorKey, string>>;
+export interface ColorPrefs {
+  /** "system" follows the OS appearance. */
+  mode: "system" | "light" | "dark";
+  overrides: { light: ColorOverrides; dark: ColorOverrides };
+}
+
+export const DEFAULT_COLORS: ColorPrefs = { mode: "system", overrides: { light: {}, dark: {} } };
+
+const COLORS_KEY = "picky.colors";
+
+/** "#abc" / "#AABBCC" become "#aabbcc"; anything else is null. */
+export function normalizeHex(v: unknown): string | null {
+  const rgb = typeof v === "string" ? parseHex(v) : null;
+  return rgb && `#${rgb.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
+
+export function loadColors(): ColorPrefs {
+  try {
+    const p = JSON.parse(localStorage.getItem(COLORS_KEY) ?? "null") as { mode?: unknown; overrides?: Record<string, Record<string, unknown> | undefined> } | null;
+    const one = (appearance: "light" | "dark"): ColorOverrides => {
+      const out: ColorOverrides = {};
+      for (const k of COLOR_KEYS) {
+        const hex = normalizeHex(p?.overrides?.[appearance]?.[k]);
+        if (hex) out[k] = hex;
+      }
+      return out;
+    };
+    const mode = p?.mode === "light" || p?.mode === "dark" ? p.mode : "system";
+    return { mode, overrides: { light: one("light"), dark: one("dark") } };
+  } catch {
+    return DEFAULT_COLORS;
+  }
+}
+
+export function saveColors(c: ColorPrefs): void {
+  try {
+    localStorage.setItem(COLORS_KEY, JSON.stringify(c));
+  } catch {
+    /* storage unavailable: applies for this session only */
+  }
 }

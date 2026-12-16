@@ -1,7 +1,15 @@
+import { newId } from "./id";
+
 /** Open notes (one tab each). Persisted so drafts survive restarts. */
 export interface Note {
   id: string;
   text: string;
+  /** File name in the vault's `wiki/Notizen/`, fixed on the first write (see wiki.ts). */
+  file?: string;
+  /** Bumped when the text was replaced from outside the editor (file reload), so the editor remounts with it. */
+  rev?: number;
+  /** The file's text as last written or read; text that differs from it is not in the file yet (kept across restarts). */
+  base?: string;
 }
 export interface NotesState {
   active: string;
@@ -11,7 +19,7 @@ export interface NotesState {
 const KEY = "picky.notes";
 const LEGACY_DRAFT_KEY = "picky.draft"; // single draft before note tabs; migrated into the first note
 
-export const newNote = (text = ""): Note => ({ id: crypto.randomUUID(), text });
+export const newNote = (text = ""): Note => ({ id: newId(), text });
 
 /** First non-empty line, or "Neue Notiz". */
 export const noteTitle = (text: string): string => text.split("\n").find((l) => l.trim())?.trim().slice(0, 40) || "Neue Notiz";

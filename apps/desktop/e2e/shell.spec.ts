@@ -46,7 +46,7 @@ test.describe("settings modal", () => {
     await openSettings(page);
     await dialog(page).getByLabel("Server-URL").fill(" https://notes.example.net ");
     await dialog(page).getByLabel("Geräte-Token").fill("tok123");
-    await dialog(page).getByRole("button", { name: "Speichern" }).click();
+    await dialog(page).getByRole("button", { name: "Speichern", exact: true }).click();
     await expect(dialog(page).getByRole("status")).toHaveText("Gespeichert (Token im Schlüsselbund).");
     expect(await page.evaluate(() => [localStorage.getItem("picky.url"), localStorage.getItem("picky.dev-token")])).toEqual(["https://notes.example.net", "tok123"]);
   });

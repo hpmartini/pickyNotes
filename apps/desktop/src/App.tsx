@@ -3,13 +3,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CaptureView } from "./CaptureView";
 import { activeNote, addNote, closeNote, jumpNote, loadNotes, newNote, noteTitle, saveNotes, setNoteText, stepNote, type NotesState } from "./lib/notes";
 import { CaptureQueue } from "./lib/queue";
-import { jumpIndex, keydownToAccelerator, loadHotkeys, loadShortcuts, loadTextWidth, saveTextWidth } from "./lib/settings";
+import { jumpIndex, keydownToAccelerator, loadHotkeys, loadShortcuts, loadTabsVertical, loadTextWidth, saveTabsVertical, saveTextWidth } from "./lib/settings";
+import { TabStrip } from "./TabStrip";
 import { applyHotkeys, inTauri, openIcs, revealOutbox, screenshot, setCornerRadius, tauriDrafts, tauriOutbox, token, vaultPost, vaultToken, vaultWrite } from "./lib/tauri";
 import { getAttachment } from "./lib/attachments";
 import { loadVaultConfig, retryQueued, sendNote, vaultStatusLine, type VaultDeps, type VaultSync } from "./lib/vault";
 import { createDraftSaver, restoreDrafts } from "./lib/drafts";
 import { SearchView } from "./SearchView";
 import { SettingsModal, URL_KEY } from "./SettingsModal";
+import { useWiki } from "./useWiki";
+import { NotesSidebar } from "./NotesSidebar";
+import { CloseNoteModal } from "./CloseNoteModal";
 
 async function client(): Promise<PickyClient> {
   const baseUrl = localStorage.getItem(URL_KEY);
@@ -25,10 +29,18 @@ const vaultSync: VaultSync = {
   status: (id) => vaultStatusLine(id),
 };
 
+const OVERVIEW_KEY = "pickynotes-overview";
+/** Below this width the overview lies over the editor instead of next to it (see style.css). */
+const NARROW = "(max-width: 560px)";
+
 const configured = async () => !!localStorage.getItem(URL_KEY) && !!(await token.get());
 
 export function App() {
   const [notes, setNotes] = useState(loadNotes);
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
+  const wiki = useWiki(notesRef, setNotes);
+  useEffect(() => wiki.wiki?.sync.update(notes.notes), [wiki.wiki, notes]);
   // Whether the window has the keyboard: the frame lights up in the accent colour, an unfocused window is dimmed.
   const [focused, setFocused] = useState(() => document.hasFocus());
   useEffect(() => {
@@ -52,16 +64,43 @@ export function App() {
     const t = window.setInterval(run, 60_000);
     return () => window.clearInterval(t);
   }, []);
+  // The notes overview is open by default; its state survives restarts.
+  const [overviewOpen, setOverviewOpen] = useState(() => localStorage.getItem(OVERVIEW_KEY) !== "0");
+  const toggleOverview = () => setOverviewOpen((o) => (localStorage.setItem(OVERVIEW_KEY, o ? "0" : "1"), !o));
+  const showOverview = wiki.status !== "off" && overviewOpen;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [textWidth, setTextWidth] = useState(loadTextWidth);
+  const [tabsVertical, setTabsVertical] = useState(loadTabsVertical);
   const [hotkey, setHotkey] = useState<{ toggle: boolean } | null>(null);
   const queue = useMemo(() => new CaptureQueue("pickynotes-queue", tauriOutbox()), []);
   const send = async (i: Parameters<PickyClient["capture"]>[0]) => (await client()).capture(i);
 
   const [pendingOpen, setPendingOpen] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
-  const modalOpen = settingsOpen || pendingOpen;
+  /** Note waiting for "Speichern / Verwerfen / Abbrechen" before it closes. */
+  const [closing, setClosing] = useState<{ id: string; saving: boolean; error: string | null } | null>(null);
+  const modalOpen = settingsOpen || pendingOpen || closing !== null;
+  const wikiRef = useRef(wiki.wiki);
+  wikiRef.current = wiki.wiki;
+  /** Closes at once unless the note's text is not in its file yet; then asks first. Without a notes folder nothing is file-backed, so nothing asks. */
+  const requestClose = (id: string) => (wikiRef.current?.sync.dirty(id) ? setClosing({ id, saving: false, error: null }) : setNotes((s) => closeNote(s, id)));
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
+  const discardAndClose = (id: string) => {
+    wikiRef.current?.sync.forget(id);
+    setClosing(null);
+    setNotes((s) => closeNote(s, id));
+  };
+  const saveAndClose = async (id: string) => {
+    const sync = wikiRef.current?.sync;
+    if (!sync) return discardAndClose(id);
+    setClosing({ id, saving: true, error: null });
+    await sync.flush();
+    if (sync.dirty(id)) return setClosing({ id, saving: false, error: "Speichern fehlgeschlagen – die Notiz bleibt offen." });
+    setClosing(null);
+    setNotes((s) => closeNote(s, id));
+  };
   const openSettings = () => (setPendingOpen(false), setSettingsOpen(true));
   const drafts = useMemo(() => tauriDrafts(), []);
   const saver = useMemo(() => drafts && createDraftSaver(drafts), [drafts]);
@@ -87,8 +126,6 @@ export function App() {
     refresh();
     return queue.subscribe(refresh);
   }, [queue]);
-  const notesRef = useRef(notes);
-  notesRef.current = notes;
   const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   /** The active tab's text is the Markdown source, copied as is. */
   const copyActiveNote = async () => {
@@ -141,15 +178,16 @@ export function App() {
       const jump = jumpIndex(acc, keys.jumpTab);
       const tabAction =
         acc === keys.newTab ? addNote
-        : acc === keys.closeTab ? (s: NotesState) => closeNote(s, s.active)
         : acc === keys.nextTab ? (s: NotesState) => stepNote(s, 1)
         : acc === keys.prevTab ? (s: NotesState) => stepNote(s, -1)
         : jump !== null ? (s: NotesState) => jumpNote(s, jump)
         : null;
       const copy = !!acc && acc === keys.copyNote;
-      if (!tabAction && !copy && (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey)) return;
-      if (modalOpenRef.current) return tabAction || copy || e.key.toLowerCase() === "n" ? e.preventDefault() : undefined; // modal: no background actions
+      const close = !!acc && acc === keys.closeTab;
+      if (!tabAction && !copy && !close && (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey)) return;
+      if (modalOpenRef.current) return tabAction || copy || close || e.key.toLowerCase() === "n" ? e.preventDefault() : undefined; // modal: no background actions
       if ((e.target as Element | null)?.closest?.("[data-shortcut-capture]")) return; // recording a hotkey, not using one
+      if (close) return (e.preventDefault(), requestCloseRef.current(notesRef.current.active));
       if (tabAction) return (e.preventDefault(), setNotes(tabAction));
       if (copy) return (e.preventDefault(), void copyActiveNote());
       if (e.key === ",") (e.preventDefault(), setSettingsOpen(true));
@@ -173,17 +211,26 @@ export function App() {
     };
   }, [queue]);
 
+  const tabStrip = (
+    <TabStrip
+      notes={notes.notes}
+      active={notes.active}
+      vertical={tabsVertical}
+      onSelect={(id) => setNotes((s) => ({ ...s, active: id }))}
+      onClose={requestClose}
+      inert={tabsVertical ? modalOpen : undefined}
+    />
+  );
+
   return (
-    <main data-focused={focused} style={{ "--pn-text-width": textWidth === null ? "none" : `${textWidth}px` } as React.CSSProperties}>
+    <main data-focused={focused} data-tabs={tabsVertical ? "vertical" : "horizontal"} style={{ "--pn-text-width": textWidth === null ? "none" : `${textWidth}px` } as React.CSSProperties}>
       <header className="topbar" data-tauri-drag-region inert={modalOpen}>
-        <div role="tablist" aria-label="Notizen" data-tauri-drag-region>
-          {notes.notes.map((n) => (
-            <div key={n.id} role="presentation" className="tab" data-active={n.id === notes.active}>
-              <button role="tab" aria-selected={n.id === notes.active} onClick={() => setNotes((s) => ({ ...s, active: n.id }))}>{noteTitle(n.text)}</button>
-              <button className="close" aria-label="Notiz schließen" onClick={() => setNotes((s) => closeNote(s, n.id))}>×</button>
-            </div>
-          ))}
-        </div>
+        {wiki.status !== "off" && (
+          <button className="icon" aria-label="Notizübersicht" aria-expanded={overviewOpen} title="Notizübersicht ein-/ausblenden" onClick={toggleOverview}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M6 2.5v11" /></svg>
+          </button>
+        )}
+        {!tabsVertical && tabStrip}
         <button className="icon" aria-label="Neue Notiz" title="Neue Notiz (Cmd+T / Cmd+N)" onClick={() => setNotes(addNote)}>+</button>
         <span className="spacer" data-tauri-drag-region />
         {copied && <span role="status" className="toast">{copied === "ok" ? "Als Markdown kopiert" : "Kopieren fehlgeschlagen"}</span>}
@@ -193,6 +240,24 @@ export function App() {
         <button className="icon" aria-label="Suche" onClick={() => setSearchOpen(true)}>⌕</button>
         <button className="icon" aria-label="Einstellungen" title="Einstellungen (Strg/Cmd+,)" onClick={openSettings}>⚙</button>
       </header>
+      <div className="workspace">
+      {showOverview && wiki.status !== "off" && (
+        <NotesSidebar
+          status={wiki.status}
+          entries={wiki.entries}
+          error={wiki.error}
+          notice={wiki.notice}
+          onDismissNotice={wiki.dismissNotice}
+          activeFile={notes.notes.find((n) => n.id === notes.active)?.file}
+          onOpen={(name) => {
+            void wiki.openFile(name);
+            if (window.matchMedia(NARROW).matches) toggleOverview();
+          }}
+          onRetry={wiki.status === "error" ? wiki.reopen : wiki.refresh}
+          inert={modalOpen}
+        />
+      )}
+      {tabsVertical && tabStrip}
       <CaptureView
         queue={queue}
         send={send}
@@ -213,13 +278,24 @@ export function App() {
         pendingOpen={pendingOpen}
         onClosePending={() => setPendingOpen(false)}
       />
+      </div>
       {searchOpen && (
         <div className="panel" inert={modalOpen}>
           <button className="close-panel" onClick={() => setSearchOpen(false)}>Suche schließen</button>
           <SearchView search={async (q) => (await (await client()).search(q)).hits} />
         </div>
       )}
-      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} textWidth={textWidth} onTextWidth={(px) => (setTextWidth(px), saveTextWidth(px))} />}
+      {closing && (
+        <CloseNoteModal
+          title={noteTitle(notes.notes.find((n) => n.id === closing.id)?.text ?? "")}
+          saving={closing.saving}
+          error={closing.error}
+          onCancel={() => closing.saving || setClosing(null)}
+          onDiscard={() => discardAndClose(closing.id)}
+          onSave={() => void saveAndClose(closing.id)}
+        />
+      )}
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} textWidth={textWidth} onTextWidth={(px) => (setTextWidth(px), saveTextWidth(px))} tabsVertical={tabsVertical} onTabsVertical={(v) => (setTabsVertical(v), saveTabsVertical(v))} />}
     </main>
   );
 }
