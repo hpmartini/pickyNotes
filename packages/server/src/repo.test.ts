@@ -4,12 +4,13 @@ import { MemoryRepo } from "./memory-repo.js";
 import { PgRepo, migrate } from "./pg-repo.js";
 import { EMBED_DIM, FakeEmbedding } from "./providers.js";
 import type { NoteUpsert, Repo } from "./repo.js";
+import { assertTestDatabase } from "./test-db.js";
 
 const note = (id: string, title: string, body: string): NoteUpsert => ({
   id, path: `raw/${id}.md`, title, body, tags: [], summary: null, source: "typed", status: "pending", contentHash: null,
 });
 
-/** Behaviour both repository implementations must share. Postgres runs only when DATABASE_URL is set. */
+/** Behaviour both repository implementations must share. Postgres runs only when DATABASE_URL is set, and only against a database named *_test. */
 function contract(name: string, make: () => Promise<Repo>, skip = false) {
   describe.skipIf(skip)(`Repo contract: ${name}`, () => {
     let repo: Repo;
@@ -113,6 +114,7 @@ let pool: pg.Pool | undefined;
 contract(
   "postgres",
   async () => {
+    assertTestDatabase(url!);
     pool = new pg.Pool({ connectionString: url });
     await pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
     await migrate(pool);
